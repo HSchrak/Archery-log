@@ -74,3 +74,12 @@ svg .dot { fill:var(--accent); }
 .cog svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .cog.on { background:var(--accent); border-color:var(--accent); color:#fff; }
 h2.first { margin-top:4px; }
+
+/* ---- v5: on/off switches ---- */
+.switch { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; font-size:16px; color:var(--fg); }
+.switch input { position:absolute; opacity:0; width:0; height:0; }
+.slider { position:relative; flex:0 0 52px; height:30px; background:var(--line); border-radius:15px; transition:background .15s; }
+.slider::after { content:""; position:absolute; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#fff; transition:transform .15s; }
+.switch input:checked + .slider { background:var(--accent); }
+.switch input:checked + .slider::after { transform:translateX(22px); }
+.switch input:focus-visible + .slider { outline:2px solid var(--fg); outline-offset:2px; }

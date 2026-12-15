@@ -1,7 +1,7 @@
 // Screen code. Every tap changes the data, then render() redraws the page.
 let current = Scoring.loadCurrent(); // the round in progress - survives closing the app
 let history = Scoring.loadHistory(); // saved rounds, newest first
-const APP_VERSION = "v4";            // shown in Settings, so you can tell which version is on your phone
+const APP_VERSION = "v5";            // shown in Settings, so you can tell which version is on your phone
 let tab = "log";                     // which screen is showing: log, progress, history or settings
 let lastTab = "log";                 // where the cog takes you back to
 let chartGroup = null;               // which distance + face the Progress tab is showing
@@ -50,18 +50,14 @@ function lineChart(values, xlabels, fmt, cap, description) {
 }
 
 // ---------- The three tabs ----------
-// The distance dropdown. Distances that are standard for the chosen target go in a starred group at the top.
-function distanceOptions(face) {
-  const std = face.standard;
+// The distance dropdown: indoor, outdoor metres, outdoor yards, plus "Other…" for anything else.
+function distanceOptions() {
   const known = Scoring.DISTANCES.flatMap((g) => g.items);
-  const starred = `<optgroup label="★ Standard for this target">${std.map((d) => option(d, "★ " + d, d === current.distance)).join("")}</optgroup>`;
-  const others = Scoring.DISTANCES
-    .map((g) => ({ group: g.group, items: g.items.filter((d) => !std.includes(d)) }))
-    .filter((g) => g.items.length)
-    .map((g) => `<optgroup label="${g.group}">${g.items.map((d) => option(d, d, d === current.distance)).join("")}</optgroup>`).join("");
-  const own = (!known.includes(current.distance) && !std.includes(current.distance)) // a distance you typed in yourself
-    ? `<optgroup label="Your own">${option(current.distance, current.distance, true)}</optgroup>` : "";
-  return own + starred + others + `<optgroup label="More">${option("__other", "Other…", false)}</optgroup>`;
+  const groups = Scoring.DISTANCES.map((g) =>
+    `<optgroup label="${g.group}">${g.items.map((d) => option(d, d, d === current.distance)).join("")}</optgroup>`).join("");
+  const own = known.includes(current.distance) // a distance you typed in yourself
+    ? "" : `<optgroup label="Your own">${option(current.distance, current.distance, true)}</optgroup>`;
+  return own + groups + `<optgroup label="More">${option("__other", "Other…", false)}</optgroup>`;
 }
 
 function logTab() {
@@ -70,13 +66,15 @@ function logTab() {
   const full = per * current.ends;
   const arrows = current.arrows;
   const done = arrows.length >= full;
-  const score = (list) => Scoring.total(list, face.id);
+  const xv = current.xValue; // 10, or 11 if X counts as 11
+  const score = (list) => Scoring.total(list, face.id, xv);
+  const guide = (text) => (current.guide ? `<span class="hint">${text}</span>` : ""); // explanations show only in beginner guide mode
   const bowName = Scoring.BOW_NAMES[current.bow];
 
   // One button per scoring value on this face. Disabled once the round is full.
   const keypad = face.scale.map(([label]) =>
     `<button class="key" data-action="add" data-value="${label}" ${done ? "disabled" : ""}>${label}</button>`).join("");
-  const legend = ("X" in face.pts ? `X = the tiny centre ring (counts ${face.pts.X}, and is also tallied separately) · ` : "") + "M = miss (0 points)";
+  const legend = ("X" in face.pts ? `X = the tiny centre ring (counts ${Scoring.valueOf(face.id, "X", xv)}, and is also tallied separately) · ` : "") + "M = miss (0 points)";
 
   // One row per end: arrows, end total, running total.
   let running = 0;
@@ -101,27 +99,24 @@ function logTab() {
       <div class="setup">
         <label class="wide">Bow type
           <select data-field="bow">${Object.keys(Scoring.BOW_NAMES).map((b) => option(b, Scoring.BOW_NAMES[b], b === current.bow)).join("")}</select>
-          <span class="hint">Only targets used by this bow type are listed.</span></label>
+          ${guide("Only targets used by this bow type are listed.")}</label>
         <label class="wide">Target face
           <select data-field="face">${Scoring.facesFor(current.bow).map((f) => option(f.id, f.name, f.id === face.id)).join("")}</select>
-          <span class="hint">${esc(face.blurb)}</span></label>
+          ${guide(esc(face.blurb))}</label>
         <label class="wide">Distance
-          <select data-field="distance">${distanceOptions(face)}</select>
-          <span class="hint">${face.standard.includes(current.distance)
-            ? "★ A standard distance for this target."
-            : "Not the usual distance for this target, which is fine for practice."}</span></label>
+          <select data-field="distance">${distanceOptions()}</select></label>
         <label>Arrows per end
           <select data-field="arrowsPerEnd">${range(1, 6).map((n) => option(n, n, n === per)).join("")}</select></label>
         <label>Ends
           <select data-field="ends">${range(1, 24).map((n) => option(n, n, n === current.ends)).join("")}</select></label>
-        <div class="hint wide">An "end" is one set of arrows you shoot before walking up to score them.
-          ${per} arrows × ${current.ends} ends = ${full} arrows.</div>
+        ${current.guide ? `<div class="hint wide">An "end" is one set of arrows you shoot before walking up to score them.
+          ${per} arrows × ${current.ends} ends = ${full} arrows.</div>` : ""}
       </div>
     </details>
     <div class="score">${score(arrows)}<span class="x">${arrows.filter((a) => a === "X").length}X</span></div>
-    <div class="muted">Arrow ${arrows.length} of ${full} · best possible ${full * Scoring.maxPoints(face.id)}</div>
+    <div class="muted">Arrow ${arrows.length} of ${full} · best possible ${full * Scoring.maxPoints(face.id, xv)}</div>
     <div class="keypad">${keypad}</div>
-    <div class="hint">${legend}</div>
+    ${current.guide ? `<div class="hint">${legend}</div>` : ""}
     <div class="row">
       <button data-action="undo" ${arrows.length ? "" : "disabled"}>Undo</button>
       <button data-action="clear" ${arrows.length ? "" : "disabled"}>Clear round</button>
@@ -137,13 +132,13 @@ function progressTab() {
 
   const rounds = Scoring.roundsInGroup(history, chartGroup); // oldest first
   const faceId = rounds[0].face;
-  const maxPerArrow = Scoring.maxPoints(faceId);
+  const maxPerArrow = Scoring.maxPoints(faceId, rounds[0].xValue);
   const s = Scoring.summary(rounds);
 
   // Chart 1: score for each round. If rounds had different arrow counts, compare per-arrow averages instead.
   const sameLength = rounds.every((r) => r.arrows.length === rounds[0].arrows.length);
   const recent = rounds.slice(-30);
-  const values = recent.map((r) => sameLength ? Scoring.total(r.arrows, r.face) : Scoring.total(r.arrows, r.face) / r.arrows.length);
+  const values = recent.map((r) => sameLength ? Scoring.total(r.arrows, r.face, r.xValue) : Scoring.total(r.arrows, r.face, r.xValue) / r.arrows.length);
   const fmt1 = sameLength ? (v) => String(Math.round(v)) : (v) => v.toFixed(2);
   const chart1 = lineChart(values, recent.map((r) => shortDate(r.shotAt)), fmt1,
     sameLength ? rounds[0].arrows.length * maxPerArrow : maxPerArrow,
@@ -184,10 +179,10 @@ function progressTab() {
 function historyTab() {
   const rounds = history.map((r, i) => {
     const f = Scoring.face(r.face);
-    const t = Scoring.total(r.arrows, r.face);
+    const t = Scoring.total(r.arrows, r.face, r.xValue);
     const when = new Date(r.shotAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     return `<li>
-      <div><strong>${t}</strong>/${r.arrows.length * Scoring.maxPoints(r.face)} &middot; ${r.arrows.filter((a) => a === "X").length}X
+      <div><strong>${t}</strong>/${r.arrows.length * Scoring.maxPoints(r.face, r.xValue)} &middot; ${r.arrows.filter((a) => a === "X").length}X
         &middot; ${(t / r.arrows.length).toFixed(2)}/arrow</div>
       <div class="muted">${when} &middot; ${Scoring.BOW_NAMES[r.bow]} &middot; ${esc(r.distance)} &middot; ${f.short}
         <button class="link" data-action="delete" data-index="${i}">delete</button></div>
@@ -198,19 +193,25 @@ function historyTab() {
     <div class="hint">Backup and restore are in Settings (the cog at the top right).</div>`;
 }
 
+// A tap-to-toggle switch. `field` says which setting it controls.
+const toggle = (label, field, on) =>
+  `<label class="switch"><span>${label}</span><input type="checkbox" data-field="${field}" ${on ? "checked" : ""}><span class="slider"></span></label>`;
+
 function settingsTab() {
   return `
     <h2 class="first">Settings</h2>
     <div class="card"><h3>My setup</h3>
       <label>My bow
         <select data-field="bow">${Object.keys(Scoring.BOW_NAMES).map((b) => option(b, Scoring.BOW_NAMES[b], b === current.bow)).join("")}</select>
-        <span class="hint">Only targets used by this bow are listed. You can also change it on the Log tab.</span></label>
-      <label style="margin-top:12px">Distance units
-        <select data-field="unit">${option("yd", "Yards", current.unit === "yd")}${option("m", "Metres", current.unit === "m")}</select>
-        <span class="hint">Picks the standard distance (like 20 yd or 18 m) when you choose a target.</span></label>
+        ${current.guide ? `<span class="hint">Only targets used by this bow are listed. You can also change it on the Log tab.</span>` : ""}</label>
     </div>
+    <div class="card"><h3>Scoring</h3>
+      ${toggle("Count X as 11", "xValue", current.xValue === 11)}
+      <div class="hint">Some leagues score an X as 11. Totals and best possible scores update to match. Rounds you've already saved keep the scoring they were shot with. The NFAA 5-4 target is not affected.</div></div>
     <div class="card"><h3>Help</h3>
-      <button data-action="showhelp">Show "How this works"</button></div>
+      ${toggle("Beginner guide", "guide", current.guide)}
+      <div class="hint">Shows short explanations under the setup menus, plus what X and M mean.</div>
+      <button style="margin-top:10px" data-action="showhelp">Show "How this works"</button></div>
     <div class="card"><h3>Backup</h3>
       <div class="hint" style="margin:0 0 10px">Your scores are stored on this phone only. Save a backup file now and then, and use Restore to put it back (for example on a new phone).</div>
       <div class="row" style="margin-bottom:0">
@@ -287,7 +288,7 @@ app.addEventListener("change", (event) => {
   if (el.type === "file") return importBackup(el.files[0]);
   if (el.id === "chart-group") { chartGroup = el.value; return render(); }
   if (el.dataset.field) {
-    changeSetting(el.dataset.field, el.value);
+    changeSetting(el.dataset.field, el.type === "checkbox" ? el.checked : el.value);
     Scoring.saveCurrent(current);
     render(); // also resets the dropdown if the change was cancelled
   }
@@ -298,10 +299,9 @@ app.addEventListener("toggle", (event) => {
   if (event.target.id === "setup") setupOpen = event.target.open;
 }, true);
 
-// Switch to a target: load its usual arrows and ends, pick a standard distance, and clear the round.
+// Switch to a target: load its usual arrows and ends, and clear the round. Your distance stays as it is.
 function applyFace(f) {
-  Object.assign(current, { face: f.id, arrowsPerEnd: f.arrows, ends: f.ends, arrows: [],
-                           distance: Scoring.standardFor(f, current.distance, current.unit) });
+  Object.assign(current, { face: f.id, arrowsPerEnd: f.arrows, ends: f.ends, arrows: [] });
 }
 
 function changeSetting(field, value) {
@@ -320,16 +320,13 @@ function changeSetting(field, value) {
       const typed = (prompt("Distance (for example 45 m or 35 yd):") || "").trim().slice(0, 20);
       if (typed) current.distance = typed;
     } else current.distance = value;
-    current.unit = current.distance.endsWith("yd") ? "yd" : "m"; // remember yards or metres for next time
   } else if (field === "face") {
     if (hasArrows && !confirm("Changing the target face clears the round in progress. Continue?")) return;
     applyFace(Scoring.face(value));
-  } else if (field === "unit") {
-    current.unit = value;
-    const f = Scoring.face(current.face);
-    if (f.standard.includes(current.distance)) { // only move a standard distance; leave one you typed in alone
-      current.distance = f.standard.find((d) => d.endsWith(value)) || current.distance;
-    }
+  } else if (field === "xValue") {
+    current.xValue = value ? 11 : 10;          // scoring for the round in progress and new rounds
+  } else if (field === "guide") {
+    current.guide = value;                     // beginner guide on/off
   } else if (field === "arrowsPerEnd") {
     if (hasArrows && !confirm("Changing arrows per end clears the round in progress. Continue?")) return;
     Object.assign(current, { arrowsPerEnd: Number(value), arrows: [] });

@@ -14,48 +14,41 @@ const Scoring = (() => {
   const BOTH = ["compound", "recurve"];
   const BOW_NAMES = { compound: "Compound", recurve: "Recurve" };
 
-  // bows = who normally shoots it, standard = the usual distances (the first is the default),
+  // bows = who normally shoots it,
   // arrows / ends = the usual round (you can change both on screen), blurb = plain-English help.
   const FACES = [
     { id: "40-3spot", short: "40 cm 3-spot", name: "40 cm 3-spot (indoor, X to 6)", scale: rings(6), arrows: 3, ends: 10,
-      bows: BOTH, standard: ["20 yd", "18 m"],
+      bows: BOTH,
       blurb: "Three small targets stacked in a column. This is the Vegas target. Shoot one arrow at each spot." },
     { id: "nfaa-5spot-x8", short: "NFAA 5-spot (X-8)", name: "NFAA 5-spot (indoor, X to 8)", scale: rings(8), arrows: 5, ends: 12,
-      bows: BOTH, standard: ["20 yd", "18 m"],
+      bows: BOTH,
       blurb: "Five small targets arranged like the five on a die. Scored X, 10, 9 and 8, a common league format." },
     { id: "nfaa-5spot", short: "NFAA 5-spot (5-4)", name: "NFAA 5-spot, official 5-4 scoring (indoor)", scale: [["X", 5], ["5", 5], ["4", 4], ["M", 0]], arrows: 5, ends: 12,
-      bows: BOTH, standard: ["20 yd", "18 m"],
+      bows: BOTH,
       blurb: "The official NFAA indoor target. Five spots with only two scoring rings: 5 in the middle and 4 around it. A perfect round is 300." },
     { id: "60-3spot", short: "60 cm 3-spot", name: "60 cm 3-spot (indoor, X to 6)", scale: rings(6), arrows: 3, ends: 10,
-      bows: BOTH, standard: ["25 m"],
+      bows: BOTH,
       blurb: "A larger version of the 3-spot, used for 25 m indoor shooting." },
     { id: "80-6ring", short: "80 cm 6-ring", name: "80 cm 6-ring (outdoor compound, X to 5)", scale: rings(5), arrows: 6, ends: 6,
-      bows: ["compound"], standard: ["50 m", "40 m", "30 m"],
-      blurb: "The outdoor compound target. Only the inner six rings score. Adults shoot it at 50 m, younger archers from 40 m or 30 m." },
+      bows: ["compound"],
+      blurb: "The outdoor compound target. Only the inner six rings score." },
     { id: "40-full", short: "40 cm full face", name: "40 cm full face (indoor, X to 1)", scale: rings(1), arrows: 3, ends: 10,
-      bows: ["recurve"], standard: ["20 yd", "18 m"],
+      bows: ["recurve"],
       blurb: "One 40 cm target with rings from 10 down to 1." },
     { id: "60-full", short: "60 cm full face", name: "60 cm full face (indoor, X to 1)", scale: rings(1), arrows: 3, ends: 10,
-      bows: ["recurve"], standard: ["25 m"],
+      bows: ["recurve"],
       blurb: "One larger target with rings from 10 down to 1, used at 25 m indoors." },
     { id: "80-full", short: "80 cm full face", name: "80 cm full face (outdoor, X to 1)", scale: rings(1), arrows: 6, ends: 6,
-      bows: ["recurve"], standard: ["30 m", "50 m"],
+      bows: ["recurve"],
       blurb: "Outdoor target with rings from 10 down to 1, used at medium distances." },
     { id: "122-full", short: "122 cm full face", name: "122 cm full face (outdoor, X to 1)", scale: rings(1), arrows: 6, ends: 6,
-      bows: ["recurve"], standard: ["70 m", "60 m", "90 m"],
+      bows: ["recurve"],
       blurb: "The big outdoor target for long distances. It's the Olympic target." },
   ];
   FACES.forEach((f) => { f.pts = Object.fromEntries(f.scale); }); // label -> points
   const FACE_BY_ID = Object.fromEntries(FACES.map((f) => [f.id, f]));
   const face = (id) => FACE_BY_ID[id] || FACES[0];
   const facesFor = (bow) => FACES.filter((f) => f.bows.includes(bow));
-
-  // Which distance to use when you switch targets: keep yours if it's standard for the new
-  // target, otherwise use that target's standard distance in your preferred units (yd or m).
-  function standardFor(f, distance, unit) {
-    if (f.standard.includes(distance)) return distance;
-    return f.standard.find((d) => d.endsWith(unit)) || f.standard[0];
-  }
 
   const DISTANCES = [
     { group: "Indoor", items: ["18 m", "20 yd", "25 m", "25 yd"] },
@@ -64,11 +57,15 @@ const Scoring = (() => {
   ];
 
   // ---------- Scoring ----------
-  const total = (arrows, faceId) => {
-    const f = face(faceId);
-    return arrows.reduce((sum, a) => sum + (f.pts[a] ?? 0), 0);
-  };
-  const maxPoints = (faceId) => Math.max(...face(faceId).scale.map((s) => s[1]));
+  // Points for one arrow. xValue is 10 normally, or 11 if your league scores an X as 11.
+  // Only targets where X normally counts 10 are affected (the NFAA 5-4 target stays as it is).
+  function valueOf(faceId, label, xValue = 10) {
+    const base = face(faceId).pts[label] ?? 0;
+    return label === "X" && base === 10 && xValue === 11 ? 11 : base;
+  }
+  const total = (arrows, faceId, xValue = 10) => arrows.reduce((sum, a) => sum + valueOf(faceId, a, xValue), 0);
+  // Best possible points for one arrow on this target.
+  const maxPoints = (faceId, xValue = 10) => Math.max(...face(faceId).scale.map(([label]) => valueOf(faceId, label, xValue)));
 
   // Split a flat list of arrows into ends: [[X,9,8],[10,10,9],...]
   function endsOf(arrows, perEnd) {
@@ -79,16 +76,18 @@ const Scoring = (() => {
 
   // ---------- Statistics for the Progress tab ----------
   const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
-  const groupKey = (r) => r.bow + "|" + r.distance + "|" + r.face;
+  const groupKey = (r) => [r.bow, r.distance, r.face, r.xValue].join("|");
 
   // Distinct distance + face combinations, most recently shot first.
   function groups(history) {
     const manyBows = new Set(history.map((r) => r.bow)).size > 1; // only mention the bow if you use both
+    const manyX = new Set(history.map((r) => r.xValue)).size > 1; // only mention X = 11 if you've used both
     const seen = new Map();
     history.forEach((r) => {
       const key = groupKey(r);
       if (!seen.has(key)) {
-        const label = (manyBows ? BOW_NAMES[r.bow] + " · " : "") + r.distance + " · " + face(r.face).short;
+        const label = (manyBows ? BOW_NAMES[r.bow] + " · " : "") + r.distance + " · " + face(r.face).short +
+                      (manyX ? (r.xValue === 11 ? " · X = 11" : " · X = 10") : "");
         seen.set(key, { key, label, count: 0 });
       }
       seen.get(key).count++;
@@ -100,7 +99,7 @@ const Scoring = (() => {
   const roundsInGroup = (history, key) => history.filter((r) => groupKey(r) === key).reverse();
 
   function summary(rounds) {
-    const totals = rounds.map((r) => total(r.arrows, r.face));
+    const totals = rounds.map((r) => total(r.arrows, r.face, r.xValue));
     return { count: totals.length, best: Math.max(...totals), average: mean(totals),
              last5: mean(totals.slice(-5)), totals };
   }
@@ -111,7 +110,7 @@ const Scoring = (() => {
     rounds.forEach((r) => {
       endsOf(r.arrows, r.arrowsPerEnd).forEach((end, i) => {
         if (end.length < r.arrowsPerEnd) return; // ignore a partial end
-        sums[i] = (sums[i] || 0) + total(end, r.face) / end.length;
+        sums[i] = (sums[i] || 0) + total(end, r.face, r.xValue) / end.length;
         counts[i] = (counts[i] || 0) + 1;
       });
     });
@@ -145,7 +144,8 @@ const Scoring = (() => {
 
   // Fills in anything missing. This keeps rounds saved by the first version working.
   function normalize(r) {
-    const out = Object.assign({ bow: "compound", distance: "18 m", face: "40-3spot", arrowsPerEnd: 3 }, r);
+    const out = Object.assign({ bow: "compound", distance: "18 m", face: "40-3spot", arrowsPerEnd: 3, xValue: 10 }, r);
+    if (out.xValue !== 11) out.xValue = 10;
     if (!BOW_NAMES[out.bow]) out.bow = "compound";
     if (!FACE_BY_ID[out.face]) out.face = "40-3spot";
     if (!Array.isArray(out.arrows)) out.arrows = [];
@@ -161,9 +161,10 @@ const Scoring = (() => {
   // Phones set to US English start on yards, everything else on metres (you can change it).
   const defaultDistance = () =>
     typeof navigator !== "undefined" && /^en-US/i.test(navigator.language || "") ? "20 yd" : "18 m";
-  const loadCurrent = () => {
-    const c = normalize(load(KEY_CURRENT, { ends: 10, distance: defaultDistance() }));
-    c.unit = c.unit || (c.distance.endsWith("yd") ? "yd" : "m"); // your preferred units
+const loadCurrent = () => {
+    // A brand-new install starts with the beginner guide on; existing installs keep it off until you turn it on.
+    const c = normalize(load(KEY_CURRENT, { ends: 10, distance: defaultDistance(), guide: true }));
+    if (typeof c.guide !== "boolean") c.guide = false;
     return c;
   };
   const saveCurrent = (current) => store(KEY_CURRENT, current);
@@ -171,7 +172,7 @@ const Scoring = (() => {
   // Add a finished round to the front of the history (newest first).
   function saveRound(current) {
     const history = loadHistory();
-    history.unshift({ shotAt: new Date().toISOString(), bow: current.bow, distance: current.distance, face: current.face,
+    history.unshift({ shotAt: new Date().toISOString(), bow: current.bow, xValue: current.xValue, distance: current.distance, face: current.face,
                       arrowsPerEnd: current.arrowsPerEnd, ends: current.ends, arrows: current.arrows.slice() });
     store(KEY_HISTORY, history);
     return history;
@@ -192,7 +193,7 @@ const Scoring = (() => {
     return clean;
   }
 
-  return { FACES, DISTANCES, BOW_NAMES, face, facesFor, standardFor, total, maxPoints, endsOf, groups, roundsInGroup, summary,
+  return { FACES, DISTANCES, BOW_NAMES, face, facesFor, valueOf, total, maxPoints, endsOf, groups, roundsInGroup, summary,
            perEndAverages, breakdown, loadHistory, loadCurrent, saveCurrent, saveRound,
            deleteRound, isValidBackup, replaceHistory, helpSeen, markHelpSeen };
 })();
