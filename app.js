@@ -1,10 +1,11 @@
 // Screen code. Every tap changes the data, then render() redraws the page.
 let current = Scoring.loadCurrent(); // the round in progress - survives closing the app
 let history = Scoring.loadHistory(); // saved rounds, newest first
-const APP_VERSION = "v5";            // shown in Settings, so you can tell which version is on your phone
+const APP_VERSION = "v6";            // shown in Settings, so you can tell which version is on your phone
 let tab = "log";                     // which screen is showing: log, progress, history or settings
 let lastTab = "log";                 // where the cog takes you back to
 let chartGroup = null;               // which distance + face the Progress tab is showing
+let chartPeriod = "all";             // time period filter on the Progress tab
 let setupOpen = current.arrows.length === 0; // is the "round setup" panel expanded?
 let helpOpen = !Scoring.helpSeen() && history.length === 0 && current.arrows.length === 0; // the "How this works" box
 
@@ -17,11 +18,23 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
 const option = (value, label, selected) =>
   `<option value="${esc(value)}"${selected ? " selected" : ""}>${esc(label)}</option>`;
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
-const shortDate = (iso) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+// "Oct 20", or "Oct 20 ’25" when the charts cover more than one year.
+const shortDate = (iso, withYear) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" })
+  + (withYear ? " ’" + String(new Date(iso).getFullYear()).slice(2) : "");
+// Month labels from a key like "2026-12": "Dec" / "Dec ’26" for charts, "Dec 2026" for the table.
+const monthLabel = (key, withYear) => {
+  const [y, m] = key.split("-").map(Number);
+  const name = new Date(y, m - 1, 1).toLocaleDateString([], { month: "short" });
+  return withYear ? name + " ’" + String(y).slice(2) : name;
+};
+const monthLong = (key) => {
+  const [y, m] = key.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString([], { month: "long", year: "numeric" });
+};
 
 // ---------- Charts (drawn as SVG pictures) ----------
 // A line chart: one dot per value, joined by a line.
-function lineChart(values, xlabels, fmt, cap, description) {
+function lineChart(values, xlabels, fmt, cap, description, maxLabels = 6) { // maxLabels = how many date labels fit along the bottom
   const W = 340, H = 180, L = 46, R = 14, T = 20, B = 26;
   const iw = W - L - R, ih = H - T - B;
   let lo = Math.min(...values), hi = Math.max(...values);
@@ -31,10 +44,17 @@ function lineChart(values, xlabels, fmt, cap, description) {
   if (cap != null) hi = Math.min(hi, cap);     // never draw above the best possible score
   if (hi - lo < 1e-9) { lo = Math.max(0, lo - 1); hi = hi + 1; }
   const n = values.length;
-  const x = (i) => L + (n === 1 ? iw / 2 : (i * iw) / (n - 1));
+  const x = (i) => L + (n === 1 ? iw / 2 : 14 + (i * (iw - 28)) / (n - 1)); // first and last points sit slightly inside the axis
   const y = (v) => T + ih - ((v - lo) / (hi - lo)) * ih;
 
-  const grid = [lo, (lo + hi) / 2, hi].map((t) =>
+  // Pick round-number gridlines (for example 150, 200, 250, 300) instead of odd in-between values.
+  const rough = (hi - lo) / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+  const tickStep = [1, 2, 5, 10].map((m) => m * mag).find((t) => t >= rough);
+  const ticks = [];
+  for (let t = Math.ceil(lo / tickStep - 1e-9) * tickStep; t <= hi + 1e-9; t += tickStep) ticks.push(t);
+  if (ticks.length < 2) ticks.push(lo, hi);
+  const grid = ticks.map((t) =>
     `<line x1="${L}" x2="${W - R}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid"/>` +
     `<text x="${L - 6}" y="${(y(t) + 4).toFixed(1)}" class="axis" text-anchor="end">${fmt(t)}</text>`).join("");
   const line = n > 1
@@ -43,8 +63,8 @@ function lineChart(values, xlabels, fmt, cap, description) {
     `<circle class="dot" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.5"><title>${esc(xlabels[i])}: ${fmt(v)}</title></circle>`).join("");
   const vals = n <= 10 ? values.map((v, i) =>
     `<text class="val" x="${x(i).toFixed(1)}" y="${(y(v) - 8).toFixed(1)}" text-anchor="middle">${fmt(v)}</text>`).join("") : "";
-  const step = Math.ceil(n / 6);
-  const xl = xlabels.map((t, i) => (i === n - 1 || (i % step === 0 && n - 1 - i >= Math.ceil(step / 2)))
+  const step = Math.ceil(n / maxLabels);
+  const xl = xlabels.map((t, i) => (i === n - 1 || (i % step === 0 && n - 1 - i >= step))
     ? `<text class="axis" x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(t)}</text>` : "").join("");
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(description)}">${grid}${line}${dots}${vals}${xl}</svg>`;
 }
@@ -130,7 +150,23 @@ function progressTab() {
   if (!groups.length) return `<p class="muted">Save a round and your progress charts will show up here.</p>`;
   if (!groups.some((g) => g.key === chartGroup)) chartGroup = groups[0].key; // default: most recent
 
-  const rounds = Scoring.roundsInGroup(history, chartGroup); // oldest first
+  const groupRounds = Scoring.roundsInGroup(history, chartGroup); // every round for this setup, oldest first
+  const monthOpts = Scoring.monthKeys(groupRounds);               // months with rounds, newest first
+  if (!["all", "year", "12m", ...monthOpts].includes(chartPeriod)) chartPeriod = "all";
+  const rounds = groupRounds.filter((r) => Scoring.inPeriod(r, chartPeriod)); // the rounds in the chosen time period
+
+  const picker = `
+    <label>Showing
+      <select id="chart-group">${groups.map((g) => option(g.key, `${g.label} (${g.count})`, g.key === chartGroup)).join("")}</select></label>
+    <label style="margin-top:10px">Time period
+      <select id="chart-period">
+        ${option("all", "All time", chartPeriod === "all")}
+        ${option("year", `This year (${new Date().getFullYear()})`, chartPeriod === "year")}
+        ${option("12m", "Last 12 months", chartPeriod === "12m")}
+        ${monthOpts.map((k) => option(k, monthLong(k), chartPeriod === k)).join("")}
+      </select></label>`;
+  if (!rounds.length) return picker + `<p class="muted">No rounds in this time period.</p>`;
+
   const faceId = rounds[0].face;
   const maxPerArrow = Scoring.maxPoints(faceId, rounds[0].xValue);
   const s = Scoring.summary(rounds);
@@ -138,11 +174,12 @@ function progressTab() {
   // Chart 1: score for each round. If rounds had different arrow counts, compare per-arrow averages instead.
   const sameLength = rounds.every((r) => r.arrows.length === rounds[0].arrows.length);
   const recent = rounds.slice(-30);
+  const multiYear = new Set(recent.map((r) => new Date(r.shotAt).getFullYear())).size > 1;
   const values = recent.map((r) => sameLength ? Scoring.total(r.arrows, r.face, r.xValue) : Scoring.total(r.arrows, r.face, r.xValue) / r.arrows.length);
   const fmt1 = sameLength ? (v) => String(Math.round(v)) : (v) => v.toFixed(2);
-  const chart1 = lineChart(values, recent.map((r) => shortDate(r.shotAt)), fmt1,
+  const chart1 = lineChart(values, recent.map((r) => shortDate(r.shotAt, multiYear)), fmt1,
     sameLength ? rounds[0].arrows.length * maxPerArrow : maxPerArrow,
-    "Score of each round over time");
+    "Score of each round over time", multiYear ? 4 : 6); // labels with a year are wider, so show fewer
 
   // Chart 2: average points per arrow for each end - shows whether you fade (or warm up).
   const ends = Scoring.perEndAverages(rounds);
@@ -161,9 +198,22 @@ function progressTab() {
        <span class="track"><span class="fill" style="width:${b.pct.toFixed(1)}%"></span></span>
        <span class="num">${b.count} · ${Math.round(b.pct)}%</span></div>`).join("");
 
+  // Month by month: always uses every round for this setup, so you can compare months and years.
+  const monthly = Scoring.monthlyStats(groupRounds);
+  const shownMonths = monthly.months.slice(-24);
+  const numFmt = monthly.sameLength ? (v) => String(Math.round(v)) : (v) => v.toFixed(2);
+  const signed = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + numFmt(Math.abs(v));
+  const monthYears = new Set(shownMonths.map((m) => m.key.slice(0, 4))).size > 1;
+  const monthChart = shownMonths.length >= 2
+    ? lineChart(shownMonths.map((m) => m.avg), shownMonths.map((m) => monthLabel(m.key, monthYears)), numFmt,
+        monthly.sameLength ? groupRounds[0].arrows.length * maxPerArrow : maxPerArrow, "Average score for each month") : "";
+  const monthRows = [...shownMonths].reverse().map((m) =>
+    `<tr><td>${monthLabel(m.key, false)} ${m.key.slice(0, 4)}</td>
+       <td>${m.count}</td><td>${numFmt(m.avg)}</td><td>${numFmt(m.best)}</td>
+       <td>${m.vsLastYear === null ? "–" : signed(m.vsLastYear)}</td></tr>`).join("");
+
   return `
-    <label>Showing
-      <select id="chart-group">${groups.map((g) => option(g.key, `${g.label} (${g.count})`, g.key === chartGroup)).join("")}</select></label>
+    ${picker}
     <div class="stats">
       <div class="stat"><b>${s.count}</b>rounds</div>
       <div class="stat"><b>${Math.round(s.best)}</b>best</div>
@@ -173,7 +223,12 @@ function progressTab() {
     <div class="card"><h3>${sameLength ? "Score per round" : "Average per arrow, per round"}</h3>${chart1}</div>
     <div class="card"><h3>Average per arrow, by end</h3>${chart2}
       <div class="muted">${endNote}${rounds.length < 3 ? " More rounds will make this more reliable." : ""}</div></div>
-    <div class="card"><h3>Arrow values</h3>${bars}</div>`;
+    <div class="card"><h3>Arrow values</h3>${bars}</div>
+    <div class="card"><h3>Month by month</h3>
+      <div class="hint" style="margin:0 0 6px">${monthly.sameLength ? "Average score" : "Average points per arrow"} for this setup, using all your rounds. "vs last yr" compares with the same month a year earlier.</div>
+      ${monthChart}
+      <table class="months"><tr><th>Month</th><th>Rounds</th><th>Avg</th><th>Best</th><th>vs last yr</th></tr>${monthRows}</table>
+      <div class="hint">A month with only one or two rounds is less reliable to compare.</div></div>`;
 }
 
 function historyTab() {
@@ -287,6 +342,7 @@ app.addEventListener("change", (event) => {
   const el = event.target;
   if (el.type === "file") return importBackup(el.files[0]);
   if (el.id === "chart-group") { chartGroup = el.value; return render(); }
+  if (el.id === "chart-period") { chartPeriod = el.value; return render(); }
   if (el.dataset.field) {
     changeSetting(el.dataset.field, el.type === "checkbox" ? el.checked : el.value);
     Scoring.saveCurrent(current);

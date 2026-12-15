@@ -1,5 +1,5 @@
 // Service worker: keeps a copy of the app on the phone so it opens offline.
-const CACHE = "archery-v5";
+const CACHE = "archery-v6";
 const FILES = ["./", "index.html", "style.css", "scoring.js", "app.js",
                "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 

@@ -83,3 +83,12 @@ h2.first { margin-top:4px; }
 .switch input:checked + .slider { background:var(--accent); }
 .switch input:checked + .slider::after { transform:translateX(22px); }
 .switch input:focus-visible + .slider { outline:2px solid var(--fg); outline-offset:2px; }
+
+/* ---- v5.1: chart value labels get a halo so lines don't cross them ---- */
+svg .val { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+
+/* ---- v6: month-by-month table ---- */
+.months th { font-size:12px; font-weight:500; color:var(--muted); padding:4px; text-align:right; }
+.months th:first-child, .months td:first-child { text-align:left; }
+.months td { text-align:right; font-variant-numeric:tabular-nums; }
+.months td:nth-child(2) { text-align:right; }

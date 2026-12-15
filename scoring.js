@@ -95,6 +95,50 @@ const Scoring = (() => {
     return [...seen.values()];
   }
 
+  // ---------- Dates: compare by month and year ----------
+  const monthKey = (iso) => {
+    const d = new Date(iso);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); // e.g. "2026-12"
+  };
+  // The distinct months (newest first) that have rounds.
+  const monthKeys = (rounds) => [...new Set(rounds.map((r) => monthKey(r.shotAt)))].sort().reverse();
+  // period is "all", "year" (this calendar year), "12m" (the last 12 months) or a month like "2026-11".
+  function inPeriod(round, period, now = new Date()) {
+    if (period === "all") return true;
+    const d = new Date(round.shotAt);
+    if (period === "year") return d.getFullYear() === now.getFullYear();
+    if (period === "12m") {
+      const from = new Date(now);
+      from.setFullYear(from.getFullYear() - 1);
+      return d >= from;
+    }
+    return monthKey(round.shotAt) === period;
+  }
+  // Average and best for each month (oldest first). If your rounds had different arrow counts, the
+  // numbers are points per arrow so they stay comparable. vsLastYear = change from the same month a year earlier.
+  function monthlyStats(rounds) {
+    const sameLength = rounds.every((r) => r.arrows.length === rounds[0].arrows.length);
+    const byMonth = new Map();
+    rounds.forEach((r) => {
+      const t = total(r.arrows, r.face, r.xValue);
+      const key = monthKey(r.shotAt);
+      if (!byMonth.has(key)) byMonth.set(key, []);
+      byMonth.get(key).push(sameLength ? t : t / r.arrows.length);
+    });
+    const months = [...byMonth.keys()].sort().map((key) => {
+      const v = byMonth.get(key);
+      return { key, count: v.length, avg: mean(v), best: Math.max(...v) };
+    });
+    months.forEach((m) => {
+      const [year, month] = m.key.split("-");
+      const earlier = months.find((p) => p.key === (Number(year) - 1) + "-" + month);
+      // Compare the numbers as they are displayed (whole points, or 2 decimals per arrow), so the maths adds up on screen.
+      const shown = (v) => (sameLength ? Math.round(v) : Math.round(v * 100) / 100);
+      m.vsLastYear = earlier ? shown(m.avg) - shown(earlier.avg) : null;
+    });
+    return { sameLength, months };
+  }
+
   // Rounds of one combination, oldest first (history itself is newest first).
   const roundsInGroup = (history, key) => history.filter((r) => groupKey(r) === key).reverse();
 
@@ -194,6 +238,7 @@ const loadCurrent = () => {
   }
 
   return { FACES, DISTANCES, BOW_NAMES, face, facesFor, valueOf, total, maxPoints, endsOf, groups, roundsInGroup, summary,
+           monthKey, monthKeys, inPeriod, monthlyStats,
            perEndAverages, breakdown, loadHistory, loadCurrent, saveCurrent, saveRound,
            deleteRound, isValidBackup, replaceHistory, helpSeen, markHelpSeen };
 })();
