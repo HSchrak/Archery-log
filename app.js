@@ -1,9 +1,12 @@
 // Screen code. Every tap changes the data, then render() redraws the page.
 let current = Scoring.loadCurrent(); // the round in progress - survives closing the app
 let history = Scoring.loadHistory(); // saved rounds, newest first
-let tab = "log";                     // which tab is showing: log, progress or history
+const APP_VERSION = "v4";            // shown in Settings, so you can tell which version is on your phone
+let tab = "log";                     // which screen is showing: log, progress, history or settings
+let lastTab = "log";                 // where the cog takes you back to
 let chartGroup = null;               // which distance + face the Progress tab is showing
 let setupOpen = current.arrows.length === 0; // is the "round setup" panel expanded?
+let helpOpen = !Scoring.helpSeen() && history.length === 0 && current.arrows.length === 0; // the "How this works" box
 
 const app = document.getElementById("app");
 
@@ -83,12 +86,13 @@ function logTab() {
     return `<tr><td>End ${i + 1}</td><td class="arrows">${end.join("  ")}</td><td>${sub}</td><td>${running}</td></tr>`;
   }).join("");
 
-  // A short how-to that shows only until you've saved your first round.
-  const firstRun = history.length === 0 && arrows.length === 0
+  // A short how-to. It hides when you tap "Got it", start shooting, or save a round.
+  const firstRun = helpOpen
     ? `<div class="help"><strong>How this works</strong><br>
          1. Pick your bow, target and distance below.<br>
          2. Tap each arrow's score as you shoot.<br>
-         3. When the round is full, tap Save round.</div>` : "";
+         3. When the round is full, tap Save round.<br>
+         <button class="gotit" data-action="hidehelp">Got it</button></div>` : "";
 
   return `
     ${firstRun}
@@ -191,18 +195,45 @@ function historyTab() {
   }).join("");
   return `
     <ul class="history">${rounds || `<li class="muted">No saved rounds yet.</li>`}</ul>
-    <div class="row">
-      <button data-action="export" ${history.length ? "" : "disabled"}>Export backup</button>
-      <label class="filebtn">Restore backup<input type="file" accept=".json,application/json" hidden></label>
-    </div>`;
+    <div class="hint">Backup and restore are in Settings (the cog at the top right).</div>`;
 }
+
+function settingsTab() {
+  return `
+    <h2 class="first">Settings</h2>
+    <div class="card"><h3>My setup</h3>
+      <label>My bow
+        <select data-field="bow">${Object.keys(Scoring.BOW_NAMES).map((b) => option(b, Scoring.BOW_NAMES[b], b === current.bow)).join("")}</select>
+        <span class="hint">Only targets used by this bow are listed. You can also change it on the Log tab.</span></label>
+      <label style="margin-top:12px">Distance units
+        <select data-field="unit">${option("yd", "Yards", current.unit === "yd")}${option("m", "Metres", current.unit === "m")}</select>
+        <span class="hint">Picks the standard distance (like 20 yd or 18 m) when you choose a target.</span></label>
+    </div>
+    <div class="card"><h3>Help</h3>
+      <button data-action="showhelp">Show "How this works"</button></div>
+    <div class="card"><h3>Backup</h3>
+      <div class="hint" style="margin:0 0 10px">Your scores are stored on this phone only. Save a backup file now and then, and use Restore to put it back (for example on a new phone).</div>
+      <div class="row" style="margin-bottom:0">
+        <button data-action="export" ${history.length ? "" : "disabled"}>Export backup</button>
+        <label class="filebtn">Restore backup<input type="file" accept=".json,application/json" hidden></label>
+      </div></div>
+    <div class="card"><h3>About</h3>
+      <div>Archery Log ${APP_VERSION}</div>
+      <div class="hint">If the app looks out of date after an update, close it completely and open it again while you have a signal.</div></div>`;
+}
+
+const COG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
 function render() {
   const tabs = [["log", "Log"], ["progress", "Progress"], ["history", "History"]];
+  const body = { log: logTab, progress: progressTab, history: historyTab, settings: settingsTab }[tab]();
   app.innerHTML = `
-    <div class="seg tabs">${tabs.map(([id, name]) =>
-      `<button data-action="tab" data-value="${id}" class="${id === tab ? "on" : ""}">${name}</button>`).join("")}</div>
-    ${tab === "log" ? logTab() : tab === "progress" ? progressTab() : historyTab()}`;
+    <div class="topbar">
+      <div class="seg tabs">${tabs.map(([id, name]) =>
+        `<button data-action="tab" data-value="${id}" class="${id === tab ? "on" : ""}">${name}</button>`).join("")}</div>
+      <button class="cog ${tab === "settings" ? "on" : ""}" data-action="settings" aria-label="Settings">${COG}</button>
+    </div>
+    ${body}`;
 }
 
 // ---------- Reacting to taps ----------
@@ -220,10 +251,13 @@ app.addEventListener("click", (event) => {
   const { action, value, index } = btn.dataset;
   const full = current.arrowsPerEnd * current.ends;
 
-  if (action === "tab") tab = value;
+  if (action === "tab") { tab = value; lastTab = value; }
+  else if (action === "settings") tab = tab === "settings" ? lastTab : "settings";
+  else if (action === "hidehelp") { helpOpen = false; Scoring.markHelpSeen(); }
+  else if (action === "showhelp") { helpOpen = true; tab = "log"; lastTab = "log"; }
   else if (action === "add" && current.arrows.length < full) {
     current.arrows.push(value);
-    if (current.arrows.length === 1) setupOpen = false; // tuck the setup away once you start shooting
+    if (current.arrows.length === 1) { setupOpen = false; helpOpen = false; } // tuck the setup and help away once you start shooting
   } else if (action === "undo") current.arrows.pop();
   else if (action === "clear") {
     if (confirm("Clear this round?")) { current.arrows = []; setupOpen = true; }
@@ -231,6 +265,7 @@ app.addEventListener("click", (event) => {
     history = Scoring.saveRound(current);
     current.arrows = [];
     setupOpen = true;
+    helpOpen = false;
   } else if (action === "delete") {
     if (confirm("Delete this round?")) history = Scoring.deleteRound(Number(index));
   } else if (action === "export") {
@@ -289,6 +324,12 @@ function changeSetting(field, value) {
   } else if (field === "face") {
     if (hasArrows && !confirm("Changing the target face clears the round in progress. Continue?")) return;
     applyFace(Scoring.face(value));
+  } else if (field === "unit") {
+    current.unit = value;
+    const f = Scoring.face(current.face);
+    if (f.standard.includes(current.distance)) { // only move a standard distance; leave one you typed in alone
+      current.distance = f.standard.find((d) => d.endsWith(value)) || current.distance;
+    }
   } else if (field === "arrowsPerEnd") {
     if (hasArrows && !confirm("Changing arrows per end clears the round in progress. Continue?")) return;
     Object.assign(current, { arrowsPerEnd: Number(value), arrows: [] });

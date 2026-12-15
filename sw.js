@@ -1,11 +1,19 @@
 // Service worker: keeps a copy of the app on the phone so it opens offline.
-const CACHE = "archery-v3";
+const CACHE = "archery-v4";
 const FILES = ["./", "index.html", "style.css", "scoring.js", "app.js",
                "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
+// "no-cache" = always ask the server whether a file changed, so updates show up promptly.
+const fresh = (request) => fetch(request, { cache: "no-cache" });
+
 // Install: download every app file into the cache.
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then((c) => Promise.all(FILES.map((f) => fresh(f).then((res) => {
+      if (!res.ok) throw new Error("could not download " + f);
+      return c.put(f, res);
+    }))))
+    .then(() => self.skipWaiting()));
 });
 
 // Activate: delete caches left over from older versions.
@@ -21,7 +29,7 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   e.respondWith(caches.open(CACHE).then(async (cache) => {
     const hit = await cache.match(e.request, { ignoreSearch: true });
-    const network = fetch(e.request)
+    const network = fresh(e.request)
       .then((res) => { if (res.ok) cache.put(e.request, res.clone()); return res; })
       .catch(() => hit);
     return hit || network;

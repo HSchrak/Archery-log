@@ -30,8 +30,8 @@ const Scoring = (() => {
       bows: BOTH, standard: ["25 m"],
       blurb: "A larger version of the 3-spot, used for 25 m indoor shooting." },
     { id: "80-6ring", short: "80 cm 6-ring", name: "80 cm 6-ring (outdoor compound, X to 5)", scale: rings(5), arrows: 6, ends: 6,
-      bows: ["compound"], standard: ["50 m"],
-      blurb: "The outdoor compound target. Only the inner six rings score." },
+      bows: ["compound"], standard: ["50 m", "40 m", "30 m"],
+      blurb: "The outdoor compound target. Only the inner six rings score. Adults shoot it at 50 m, younger archers from 40 m or 30 m." },
     { id: "40-full", short: "40 cm full face", name: "40 cm full face (indoor, X to 1)", scale: rings(1), arrows: 3, ends: 10,
       bows: ["recurve"], standard: ["20 yd", "18 m"],
       blurb: "One 40 cm target with rings from 10 down to 1." },
@@ -153,6 +153,10 @@ const Scoring = (() => {
     return out;
   }
 
+  // Has the "How this works" box been dismissed with "Got it"?
+  const helpSeen = () => load("archery.helpSeen", false) === true;
+  const markHelpSeen = () => store("archery.helpSeen", true);
+
   const loadHistory = () => load(KEY_HISTORY, []).map(normalize);
   // Phones set to US English start on yards, everything else on metres (you can change it).
   const defaultDistance = () =>
@@ -190,7 +194,7 @@ const Scoring = (() => {
 
   return { FACES, DISTANCES, BOW_NAMES, face, facesFor, standardFor, total, maxPoints, endsOf, groups, roundsInGroup, summary,
            perEndAverages, breakdown, loadHistory, loadCurrent, saveCurrent, saveRound,
-           deleteRound, isValidBackup, replaceHistory };
+           deleteRound, isValidBackup, replaceHistory, helpSeen, markHelpSeen };
 })();
 
 if (typeof module !== "undefined") module.exports = Scoring; // lets Node test it
