@@ -11,21 +11,51 @@ const Scoring = (() => {
     return out;
   }
 
-  // arrows / ends = the usual round for that face (you can change both on screen).
+  const BOTH = ["compound", "recurve"];
+  const BOW_NAMES = { compound: "Compound", recurve: "Recurve" };
+
+  // bows = who normally shoots it, standard = the usual distances (the first is the default),
+  // arrows / ends = the usual round (you can change both on screen), blurb = plain-English help.
   const FACES = [
-    { id: "40-3spot", short: "40 cm 3-spot", name: "40 cm 3-spot (indoor, 10 to 6)", scale: rings(6), arrows: 3, ends: 10 },
-    { id: "40-full", short: "40 cm full face", name: "40 cm full face (10 to 1)", scale: rings(1), arrows: 3, ends: 10 },
-    { id: "60-3spot", short: "60 cm 3-spot", name: "60 cm 3-spot (indoor, 10 to 6)", scale: rings(6), arrows: 3, ends: 10 },
-    { id: "60-full", short: "60 cm full face", name: "60 cm full face (10 to 1)", scale: rings(1), arrows: 3, ends: 10 },
-    { id: "80-6ring", short: "80 cm 6-ring", name: "80 cm 6-ring (outdoor compound, 10 to 5)", scale: rings(5), arrows: 6, ends: 6 },
-    { id: "80-full", short: "80 cm full face", name: "80 cm full face (10 to 1)", scale: rings(1), arrows: 6, ends: 6 },
-    { id: "122-full", short: "122 cm full face", name: "122 cm full face (10 to 1)", scale: rings(1), arrows: 6, ends: 6 },
-    { id: "nfaa-5spot", short: "NFAA 5-spot", name: "NFAA 5-spot (indoor, 5 and 4)",
-      scale: [["X", 5], ["5", 5], ["4", 4], ["M", 0]], arrows: 5, ends: 12 },
+    { id: "40-3spot", short: "40 cm 3-spot", name: "40 cm 3-spot (indoor, X to 6)", scale: rings(6), arrows: 3, ends: 10,
+      bows: BOTH, standard: ["20 yd", "18 m"],
+      blurb: "Three small targets stacked in a column. This is the Vegas target. Shoot one arrow at each spot." },
+    { id: "nfaa-5spot-x8", short: "NFAA 5-spot (X-8)", name: "NFAA 5-spot (indoor, X to 8)", scale: rings(8), arrows: 5, ends: 12,
+      bows: BOTH, standard: ["20 yd", "18 m"],
+      blurb: "Five small targets arranged like the five on a die. Scored X, 10, 9 and 8, a common league format." },
+    { id: "nfaa-5spot", short: "NFAA 5-spot (5-4)", name: "NFAA 5-spot, official 5-4 scoring (indoor)", scale: [["X", 5], ["5", 5], ["4", 4], ["M", 0]], arrows: 5, ends: 12,
+      bows: BOTH, standard: ["20 yd", "18 m"],
+      blurb: "The official NFAA indoor target. Five spots with only two scoring rings: 5 in the middle and 4 around it. A perfect round is 300." },
+    { id: "60-3spot", short: "60 cm 3-spot", name: "60 cm 3-spot (indoor, X to 6)", scale: rings(6), arrows: 3, ends: 10,
+      bows: BOTH, standard: ["25 m"],
+      blurb: "A larger version of the 3-spot, used for 25 m indoor shooting." },
+    { id: "80-6ring", short: "80 cm 6-ring", name: "80 cm 6-ring (outdoor compound, X to 5)", scale: rings(5), arrows: 6, ends: 6,
+      bows: ["compound"], standard: ["50 m"],
+      blurb: "The outdoor compound target. Only the inner six rings score." },
+    { id: "40-full", short: "40 cm full face", name: "40 cm full face (indoor, X to 1)", scale: rings(1), arrows: 3, ends: 10,
+      bows: ["recurve"], standard: ["20 yd", "18 m"],
+      blurb: "One 40 cm target with rings from 10 down to 1." },
+    { id: "60-full", short: "60 cm full face", name: "60 cm full face (indoor, X to 1)", scale: rings(1), arrows: 3, ends: 10,
+      bows: ["recurve"], standard: ["25 m"],
+      blurb: "One larger target with rings from 10 down to 1, used at 25 m indoors." },
+    { id: "80-full", short: "80 cm full face", name: "80 cm full face (outdoor, X to 1)", scale: rings(1), arrows: 6, ends: 6,
+      bows: ["recurve"], standard: ["30 m", "50 m"],
+      blurb: "Outdoor target with rings from 10 down to 1, used at medium distances." },
+    { id: "122-full", short: "122 cm full face", name: "122 cm full face (outdoor, X to 1)", scale: rings(1), arrows: 6, ends: 6,
+      bows: ["recurve"], standard: ["70 m", "60 m", "90 m"],
+      blurb: "The big outdoor target for long distances. It's the Olympic target." },
   ];
   FACES.forEach((f) => { f.pts = Object.fromEntries(f.scale); }); // label -> points
   const FACE_BY_ID = Object.fromEntries(FACES.map((f) => [f.id, f]));
   const face = (id) => FACE_BY_ID[id] || FACES[0];
+  const facesFor = (bow) => FACES.filter((f) => f.bows.includes(bow));
+
+  // Which distance to use when you switch targets: keep yours if it's standard for the new
+  // target, otherwise use that target's standard distance in your preferred units (yd or m).
+  function standardFor(f, distance, unit) {
+    if (f.standard.includes(distance)) return distance;
+    return f.standard.find((d) => d.endsWith(unit)) || f.standard[0];
+  }
 
   const DISTANCES = [
     { group: "Indoor", items: ["18 m", "20 yd", "25 m", "25 yd"] },
@@ -49,14 +79,18 @@ const Scoring = (() => {
 
   // ---------- Statistics for the Progress tab ----------
   const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
-  const groupKey = (r) => r.distance + "|" + r.face;
+  const groupKey = (r) => r.bow + "|" + r.distance + "|" + r.face;
 
   // Distinct distance + face combinations, most recently shot first.
   function groups(history) {
+    const manyBows = new Set(history.map((r) => r.bow)).size > 1; // only mention the bow if you use both
     const seen = new Map();
     history.forEach((r) => {
       const key = groupKey(r);
-      if (!seen.has(key)) seen.set(key, { key, label: r.distance + " · " + face(r.face).short, count: 0 });
+      if (!seen.has(key)) {
+        const label = (manyBows ? BOW_NAMES[r.bow] + " · " : "") + r.distance + " · " + face(r.face).short;
+        seen.set(key, { key, label, count: 0 });
+      }
       seen.get(key).count++;
     });
     return [...seen.values()];
@@ -111,7 +145,8 @@ const Scoring = (() => {
 
   // Fills in anything missing. This keeps rounds saved by the first version working.
   function normalize(r) {
-    const out = Object.assign({ distance: "18 m", face: "40-3spot", arrowsPerEnd: 3 }, r);
+    const out = Object.assign({ bow: "compound", distance: "18 m", face: "40-3spot", arrowsPerEnd: 3 }, r);
+    if (!BOW_NAMES[out.bow]) out.bow = "compound";
     if (!FACE_BY_ID[out.face]) out.face = "40-3spot";
     if (!Array.isArray(out.arrows)) out.arrows = [];
     if (!out.ends) out.ends = Math.max(1, Math.round(out.arrows.length / out.arrowsPerEnd)) || 10;
@@ -119,13 +154,20 @@ const Scoring = (() => {
   }
 
   const loadHistory = () => load(KEY_HISTORY, []).map(normalize);
-  const loadCurrent = () => normalize(load(KEY_CURRENT, { ends: 10 }));
+  // Phones set to US English start on yards, everything else on metres (you can change it).
+  const defaultDistance = () =>
+    typeof navigator !== "undefined" && /^en-US/i.test(navigator.language || "") ? "20 yd" : "18 m";
+  const loadCurrent = () => {
+    const c = normalize(load(KEY_CURRENT, { ends: 10, distance: defaultDistance() }));
+    c.unit = c.unit || (c.distance.endsWith("yd") ? "yd" : "m"); // your preferred units
+    return c;
+  };
   const saveCurrent = (current) => store(KEY_CURRENT, current);
 
   // Add a finished round to the front of the history (newest first).
   function saveRound(current) {
     const history = loadHistory();
-    history.unshift({ shotAt: new Date().toISOString(), distance: current.distance, face: current.face,
+    history.unshift({ shotAt: new Date().toISOString(), bow: current.bow, distance: current.distance, face: current.face,
                       arrowsPerEnd: current.arrowsPerEnd, ends: current.ends, arrows: current.arrows.slice() });
     store(KEY_HISTORY, history);
     return history;
@@ -146,7 +188,7 @@ const Scoring = (() => {
     return clean;
   }
 
-  return { FACES, DISTANCES, face, total, maxPoints, endsOf, groups, roundsInGroup, summary,
+  return { FACES, DISTANCES, BOW_NAMES, face, facesFor, standardFor, total, maxPoints, endsOf, groups, roundsInGroup, summary,
            perEndAverages, breakdown, loadHistory, loadCurrent, saveCurrent, saveRound,
            deleteRound, isValidBackup, replaceHistory };
 })();
