@@ -1,69 +1,205 @@
-// Screen code. Every tap changes `current`, then render() redraws the page.
-let current = Scoring.loadCurrent(); // { distance, arrows } - survives closing the app
-let history = Scoring.loadHistory();
+// Screen code. Every tap changes the data, then render() redraws the page.
+let current = Scoring.loadCurrent(); // the round in progress - survives closing the app
+let history = Scoring.loadHistory(); // saved rounds, newest first
+let tab = "log";                     // which tab is showing: log, progress or history
+let chartGroup = null;               // which distance + face the Progress tab is showing
+let setupOpen = current.arrows.length === 0; // is the "round setup" panel expanded?
 
 const app = document.getElementById("app");
 
-function render() {
-  const arrows = current.arrows;
-  const done = arrows.length === Scoring.FULL;
+// ---------- Small helpers ----------
+// esc() makes text safe to put inside HTML (needed because you can type a custom distance).
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const option = (value, label, selected) =>
+  `<option value="${esc(value)}"${selected ? " selected" : ""}>${esc(label)}</option>`;
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const shortDate = (iso) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
 
-  // The score buttons (X, 10, 9, ...). Disabled once the round is full.
-  const keypad = Scoring.ORDER
-    .map((k) => `<button class="key k${k}" data-action="add" data-value="${k}" ${done ? "disabled" : ""}>${k}</button>`)
-    .join("");
+// ---------- Charts (drawn as SVG pictures) ----------
+// A line chart: one dot per value, joined by a line.
+function lineChart(values, xlabels, fmt, cap, description) {
+  const W = 340, H = 180, L = 46, R = 14, T = 20, B = 26;
+  const iw = W - L - R, ih = H - T - B;
+  let lo = Math.min(...values), hi = Math.max(...values);
+  const span = hi - lo || 1;
+  lo = Math.max(0, lo - span * 0.25);          // a little breathing room, never below 0
+  hi = hi + span * 0.25;
+  if (cap != null) hi = Math.min(hi, cap);     // never draw above the best possible score
+  if (hi - lo < 1e-9) { lo = Math.max(0, lo - 1); hi = hi + 1; }
+  const n = values.length;
+  const x = (i) => L + (n === 1 ? iw / 2 : (i * iw) / (n - 1));
+  const y = (v) => T + ih - ((v - lo) / (hi - lo)) * ih;
+
+  const grid = [lo, (lo + hi) / 2, hi].map((t) =>
+    `<line x1="${L}" x2="${W - R}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid"/>` +
+    `<text x="${L - 6}" y="${(y(t) + 4).toFixed(1)}" class="axis" text-anchor="end">${fmt(t)}</text>`).join("");
+  const line = n > 1
+    ? `<polyline class="line" points="${values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}"/>` : "";
+  const dots = values.map((v, i) =>
+    `<circle class="dot" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.5"><title>${esc(xlabels[i])}: ${fmt(v)}</title></circle>`).join("");
+  const vals = n <= 10 ? values.map((v, i) =>
+    `<text class="val" x="${x(i).toFixed(1)}" y="${(y(v) - 8).toFixed(1)}" text-anchor="middle">${fmt(v)}</text>`).join("") : "";
+  const step = Math.ceil(n / 6);
+  const xl = xlabels.map((t, i) => (i === n - 1 || (i % step === 0 && n - 1 - i >= Math.ceil(step / 2)))
+    ? `<text class="axis" x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(t)}</text>` : "").join("");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(description)}">${grid}${line}${dots}${vals}${xl}</svg>`;
+}
+
+// ---------- The three tabs ----------
+function distanceOptions() {
+  const known = Scoring.DISTANCES.flatMap((g) => g.items);
+  let html = Scoring.DISTANCES.map((g) =>
+    `<optgroup label="${g.group}">${g.items.map((d) => option(d, d, d === current.distance)).join("")}</optgroup>`).join("");
+  if (!known.includes(current.distance)) { // a distance you typed in yourself
+    html = `<optgroup label="Custom">${option(current.distance, current.distance, true)}</optgroup>` + html;
+  }
+  return html + `<optgroup label="More">${option("__other", "Other…", false)}</optgroup>`;
+}
+
+function logTab() {
+  const face = Scoring.face(current.face);
+  const per = current.arrowsPerEnd;
+  const full = per * current.ends;
+  const arrows = current.arrows;
+  const done = arrows.length >= full;
+  const score = (list) => Scoring.total(list, face.id);
+
+  // One button per scoring value on this face. Disabled once the round is full.
+  const keypad = face.scale.map(([label]) =>
+    `<button class="key" data-action="add" data-value="${label}" ${done ? "disabled" : ""}>${label}</button>`).join("");
 
   // One row per end: arrows, end total, running total.
   let running = 0;
-  const ends = Scoring.endsOf(arrows).map((end, i) => {
-    const sub = Scoring.total(end);
+  const endRows = Scoring.endsOf(arrows, per).map((end, i) => {
+    const sub = score(end);
     running += sub;
     return `<tr><td>End ${i + 1}</td><td class="arrows">${end.join("  ")}</td><td>${sub}</td><td>${running}</td></tr>`;
   }).join("");
 
-  const rounds = history.map((r, i) => {
-    const t = Scoring.total(r.arrows);
-    const when = new Date(r.shotAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    return `<li>
-      <div><strong>${t}</strong>/${r.arrows.length * 10} &middot; ${r.arrows.filter((a) => a === "X").length}X
-        &middot; ${(t / r.arrows.length).toFixed(2)}/arrow</div>
-      <div class="muted">${when} &middot; ${r.distance}
-        <button class="link" data-action="delete" data-index="${i}">delete</button></div>
-    </li>`;
-  }).join("");
-
-  app.innerHTML = `
-    <div class="seg">
-      ${["18 m", "20 yd"].map((d) =>
-        `<button data-action="distance" data-value="${d}" class="${d === current.distance ? "on" : ""}">${d}</button>`).join("")}
-    </div>
-    <div class="score">${Scoring.total(arrows)}<span class="x">${arrows.filter((a) => a === "X").length}X</span></div>
-    <div class="muted">Arrow ${arrows.length} of ${Scoring.FULL}</div>
+  return `
+    <details id="setup" ${setupOpen ? "open" : ""}>
+      <summary>${esc(current.distance)} · ${face.short} · ${per} × ${current.ends}</summary>
+      <div class="setup">
+        <label class="wide">Target face
+          <select data-field="face">${Scoring.FACES.map((f) => option(f.id, f.name, f.id === face.id)).join("")}</select></label>
+        <label class="wide">Distance
+          <select data-field="distance">${distanceOptions()}</select></label>
+        <label>Arrows per end
+          <select data-field="arrowsPerEnd">${range(1, 6).map((n) => option(n, n, n === per)).join("")}</select></label>
+        <label>Ends
+          <select data-field="ends">${range(1, 24).map((n) => option(n, n, n === current.ends)).join("")}</select></label>
+      </div>
+    </details>
+    <div class="score">${score(arrows)}<span class="x">${arrows.filter((a) => a === "X").length}X</span></div>
+    <div class="muted">Arrow ${arrows.length} of ${full} · best possible ${full * Scoring.maxPoints(face.id)}</div>
     <div class="keypad">${keypad}</div>
     <div class="row">
       <button data-action="undo" ${arrows.length ? "" : "disabled"}>Undo</button>
       <button data-action="clear" ${arrows.length ? "" : "disabled"}>Clear round</button>
     </div>
     ${done ? `<button class="save" data-action="save">Save round</button>` : ""}
-    <table>${ends}</table>
-    <h2>History</h2>
-    <ul class="history">${rounds || `<li class="muted">No saved rounds yet.</li>`}</ul>
-    <button data-action="export" ${history.length ? "" : "disabled"}>Export backup</button>`;
+    <table>${endRows}</table>`;
 }
 
+function progressTab() {
+  const groups = Scoring.groups(history);
+  if (!groups.length) return `<p class="muted">Save a round and your progress charts will show up here.</p>`;
+  if (!groups.some((g) => g.key === chartGroup)) chartGroup = groups[0].key; // default: most recent
+
+  const rounds = Scoring.roundsInGroup(history, chartGroup); // oldest first
+  const faceId = rounds[0].face;
+  const maxPerArrow = Scoring.maxPoints(faceId);
+  const s = Scoring.summary(rounds);
+
+  // Chart 1: score for each round. If rounds had different arrow counts, compare per-arrow averages instead.
+  const sameLength = rounds.every((r) => r.arrows.length === rounds[0].arrows.length);
+  const recent = rounds.slice(-30);
+  const values = recent.map((r) => sameLength ? Scoring.total(r.arrows, r.face) : Scoring.total(r.arrows, r.face) / r.arrows.length);
+  const fmt1 = sameLength ? (v) => String(Math.round(v)) : (v) => v.toFixed(2);
+  const chart1 = lineChart(values, recent.map((r) => shortDate(r.shotAt)), fmt1,
+    sameLength ? rounds[0].arrows.length * maxPerArrow : maxPerArrow,
+    "Score of each round over time");
+
+  // Chart 2: average points per arrow for each end - shows whether you fade (or warm up).
+  const ends = Scoring.perEndAverages(rounds);
+  const chart2 = lineChart(ends.map((e) => e.avg), ends.map((e) => String(e.end)), (v) => v.toFixed(1),
+    maxPerArrow, "Average points per arrow for each end of the round");
+  let endNote = "";
+  if (ends.length >= 3) {
+    const best = ends.reduce((a, b) => (b.avg > a.avg ? b : a));
+    const worst = ends.reduce((a, b) => (b.avg < a.avg ? b : a));
+    endNote = `Strongest end: ${best.end} (${best.avg.toFixed(1)}) · Weakest end: ${worst.end} (${worst.avg.toFixed(1)})`;
+  }
+
+  // Chart 3: how many of each arrow value.
+  const bars = Scoring.breakdown(rounds, faceId).map((b) =>
+    `<div class="bar"><span class="name">${b.label}</span>
+       <span class="track"><span class="fill" style="width:${b.pct.toFixed(1)}%"></span></span>
+       <span class="num">${b.count} · ${Math.round(b.pct)}%</span></div>`).join("");
+
+  return `
+    <label>Showing
+      <select id="chart-group">${groups.map((g) => option(g.key, `${g.label} (${g.count})`, g.key === chartGroup)).join("")}</select></label>
+    <div class="stats">
+      <div class="stat"><b>${s.count}</b>rounds</div>
+      <div class="stat"><b>${Math.round(s.best)}</b>best</div>
+      <div class="stat"><b>${Math.round(s.average)}</b>average</div>
+      <div class="stat"><b>${Math.round(s.last5)}</b>last 5</div>
+    </div>
+    <div class="card"><h3>${sameLength ? "Score per round" : "Average per arrow, per round"}</h3>${chart1}</div>
+    <div class="card"><h3>Average per arrow, by end</h3>${chart2}
+      <div class="muted">${endNote}${rounds.length < 3 ? " More rounds will make this more reliable." : ""}</div></div>
+    <div class="card"><h3>Arrow values</h3>${bars}</div>`;
+}
+
+function historyTab() {
+  const rounds = history.map((r, i) => {
+    const f = Scoring.face(r.face);
+    const t = Scoring.total(r.arrows, r.face);
+    const when = new Date(r.shotAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    return `<li>
+      <div><strong>${t}</strong>/${r.arrows.length * Scoring.maxPoints(r.face)} &middot; ${r.arrows.filter((a) => a === "X").length}X
+        &middot; ${(t / r.arrows.length).toFixed(2)}/arrow</div>
+      <div class="muted">${when} &middot; ${esc(r.distance)} &middot; ${f.short}
+        <button class="link" data-action="delete" data-index="${i}">delete</button></div>
+    </li>`;
+  }).join("");
+  return `
+    <ul class="history">${rounds || `<li class="muted">No saved rounds yet.</li>`}</ul>
+    <div class="row">
+      <button data-action="export" ${history.length ? "" : "disabled"}>Export backup</button>
+      <label class="filebtn">Restore backup<input type="file" accept=".json,application/json" hidden></label>
+    </div>`;
+}
+
+function render() {
+  const tabs = [["log", "Log"], ["progress", "Progress"], ["history", "History"]];
+  app.innerHTML = `
+    <div class="seg tabs">${tabs.map(([id, name]) =>
+      `<button data-action="tab" data-value="${id}" class="${id === tab ? "on" : ""}">${name}</button>`).join("")}</div>
+    ${tab === "log" ? logTab() : tab === "progress" ? progressTab() : historyTab()}`;
+}
+
+// ---------- Reacting to taps ----------
 // One click listener for the whole page; data-action says which button was tapped.
 app.addEventListener("click", (event) => {
   const btn = event.target.closest("button");
   if (!btn || btn.disabled) return;
   const { action, value, index } = btn.dataset;
+  const full = current.arrowsPerEnd * current.ends;
 
-  if (action === "add" && current.arrows.length < Scoring.FULL) current.arrows.push(value);
-  else if (action === "undo") current.arrows.pop();
-  else if (action === "distance") current.distance = value;
-  else if (action === "clear") { if (confirm("Clear this round?")) current.arrows = []; }
-  else if (action === "save") {
-    history = Scoring.saveRound(current.distance, current.arrows);
+  if (action === "tab") tab = value;
+  else if (action === "add" && current.arrows.length < full) {
+    current.arrows.push(value);
+    if (current.arrows.length === 1) setupOpen = false; // tuck the setup away once you start shooting
+  } else if (action === "undo") current.arrows.pop();
+  else if (action === "clear") {
+    if (confirm("Clear this round?")) { current.arrows = []; setupOpen = true; }
+  } else if (action === "save") {
+    history = Scoring.saveRound(current);
     current.arrows = [];
+    setupOpen = true;
   } else if (action === "delete") {
     if (confirm("Delete this round?")) history = Scoring.deleteRound(Number(index));
   } else if (action === "export") {
@@ -77,6 +213,65 @@ app.addEventListener("click", (event) => {
   Scoring.saveCurrent(current);
   render();
 });
+
+// Dropdown menus and the backup file picker fire "change" instead of "click".
+app.addEventListener("change", (event) => {
+  const el = event.target;
+  if (el.type === "file") return importBackup(el.files[0]);
+  if (el.id === "chart-group") { chartGroup = el.value; return render(); }
+  if (el.dataset.field) {
+    changeSetting(el.dataset.field, el.value);
+    Scoring.saveCurrent(current);
+    render(); // also resets the dropdown if the change was cancelled
+  }
+});
+
+// Remember whether the setup panel is open (the "toggle" event doesn't bubble, so listen while it travels down).
+app.addEventListener("toggle", (event) => {
+  if (event.target.id === "setup") setupOpen = event.target.open;
+}, true);
+
+function changeSetting(field, value) {
+  const hasArrows = current.arrows.length > 0;
+  if (field === "distance") {
+    if (value === "__other") {
+      const typed = (prompt("Distance (for example 45 m or 35 yd):") || "").trim().slice(0, 20);
+      if (typed) current.distance = typed;
+    } else current.distance = value;
+  } else if (field === "face") {
+    if (hasArrows && !confirm("Changing the target face clears the round in progress. Continue?")) return;
+    const f = Scoring.face(value);
+    // Picking a face also loads that face's usual arrows per end and number of ends.
+    Object.assign(current, { face: f.id, arrowsPerEnd: f.arrows, ends: f.ends, arrows: [] });
+  } else if (field === "arrowsPerEnd") {
+    if (hasArrows && !confirm("Changing arrows per end clears the round in progress. Continue?")) return;
+    Object.assign(current, { arrowsPerEnd: Number(value), arrows: [] });
+  } else if (field === "ends") {
+    if (Number(value) * current.arrowsPerEnd < current.arrows.length) {
+      alert("You've already scored more arrows than that. Undo some first.");
+      return;
+    }
+    current.ends = Number(value);
+  }
+}
+
+function importBackup(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const list = JSON.parse(reader.result);
+      if (!Scoring.isValidBackup(list)) throw new Error("bad file");
+      if (confirm(`Replace the ${history.length} rounds on this phone with the ${list.length} in this file?`)) {
+        history = Scoring.replaceHistory(list);
+        render();
+      }
+    } catch (e) {
+      alert("That file doesn't look like an Archery Log backup.");
+    }
+  };
+  reader.readAsText(file);
+}
 
 render();
 

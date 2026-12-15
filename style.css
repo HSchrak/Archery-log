@@ -29,3 +29,31 @@ h2 { margin:28px 0 8px; font-size:20px; }
 .history { list-style:none; margin:0 0 16px; padding:0; }
 .history li { padding:10px 0; border-bottom:1px solid var(--line); }
 button.link { background:none; border:0; padding:0 0 0 8px; min-height:0; color:var(--accent); text-decoration:underline; }
+
+/* ---- v2: tabs, setup dropdowns, progress charts ---- */
+.tabs { margin-bottom: 12px; }
+label { display:block; font-size:13px; color:var(--muted); }
+select { display:block; width:100%; margin-top:4px; font:inherit; color:var(--fg); background:var(--card);
+  border:1px solid var(--line); border-radius:10px; padding:10px; min-height:48px; }
+details { margin-bottom: 4px; }
+summary { padding:12px 14px; background:var(--card); border:1px solid var(--line); border-radius:10px; cursor:pointer; font-weight:600; }
+.setup { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+.wide { grid-column:1 / -1; }
+.stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:12px 0; }
+.stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 4px; text-align:center; font-size:12px; color:var(--muted); }
+.stat b { display:block; font-size:22px; color:var(--fg); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:12px 0; }
+.card h3 { margin:0 0 6px; font-size:16px; }
+svg { width:100%; height:auto; display:block; }
+svg .grid { stroke:var(--line); stroke-width:1; }
+svg .axis { fill:var(--muted); font-size:10px; }
+svg .val { fill:var(--fg); font-size:10px; }
+svg .line { fill:none; stroke:var(--accent); stroke-width:2; }
+svg .dot { fill:var(--accent); }
+.bar { display:flex; align-items:center; gap:8px; margin:6px 0; }
+.bar .name { width:28px; font-weight:600; }
+.bar .track { flex:1; height:14px; background:var(--line); border-radius:7px; overflow:hidden; }
+.bar .fill { display:block; height:100%; background:var(--accent); }
+.bar .num { width:80px; text-align:right; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.filebtn { flex:1; display:flex; align-items:center; justify-content:center; font-size:16px; color:var(--fg);
+  background:var(--card); border:1px solid var(--line); border-radius:10px; min-height:48px; }
