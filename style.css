@@ -33,7 +33,7 @@ button.link { background:none; border:0; padding:0 0 0 8px; min-height:0; color:
 /* ---- v2: tabs, setup dropdowns, progress charts ---- */
 .tabs { margin-bottom: 12px; }
 label { display:block; font-size:13px; color:var(--muted); }
-select { display:block; width:100%; margin-top:4px; font:inherit; color:var(--fg); background:var(--card);
+select { display:block; width:100%; margin-top:4px; font:inherit; font-size:16px; color:var(--fg); background:var(--card);
   border:1px solid var(--line); border-radius:10px; padding:10px; min-height:48px; }
 details { margin-bottom: 4px; }
 summary { padding:12px 14px; background:var(--card); border:1px solid var(--line); border-radius:10px; cursor:pointer; font-weight:600; }
@@ -92,3 +92,8 @@ svg .val { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-l
 .months th:first-child, .months td:first-child { text-align:left; }
 .months td { text-align:right; font-variant-numeric:tabular-nums; }
 .months td:nth-child(2) { text-align:right; }
+
+.notes { margin-top:12px; }
+.notes textarea { display:block; width:100%; margin-top:4px; font:inherit; font-size:16px; color:var(--fg); background:var(--card);
+  border:1px solid var(--line); border-radius:10px; padding:10px; resize:vertical; }
+.history .note { margin:2px 0; font-size:14px; white-space:pre-wrap; }

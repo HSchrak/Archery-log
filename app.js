@@ -1,7 +1,7 @@
 // Screen code. Every tap changes the data, then render() redraws the page.
 let current = Scoring.loadCurrent(); // the round in progress - survives closing the app
 let history = Scoring.loadHistory(); // saved rounds, newest first
-const APP_VERSION = "v6";            // shown in Settings, so you can tell which version is on your phone
+const APP_VERSION = "v6.3";            // shown in Settings, so you can tell which version is on your phone
 let tab = "log";                     // which screen is showing: log, progress, history or settings
 let lastTab = "log";                 // where the cog takes you back to
 let chartGroup = null;               // which distance + face the Progress tab is showing
@@ -141,6 +141,8 @@ function logTab() {
       <button data-action="undo" ${arrows.length ? "" : "disabled"}>Undo</button>
       <button data-action="clear" ${arrows.length ? "" : "disabled"}>Clear round</button>
     </div>
+    ${arrows.length ? `<label class="notes">Notes (optional)
+      <textarea data-field="notes" rows="2" maxlength="500" placeholder="Sleep, shoulder, new arrows, target panic...">${esc(current.notes || "")}</textarea></label>` : ""}
     ${done ? `<button class="save" data-action="save">Save round</button>` : ""}
     <table>${endRows}</table>`;
 }
@@ -239,6 +241,7 @@ function historyTab() {
     return `<li>
       <div><strong>${t}</strong>/${r.arrows.length * Scoring.maxPoints(r.face, r.xValue)} &middot; ${r.arrows.filter((a) => a === "X").length}X
         &middot; ${(t / r.arrows.length).toFixed(2)}/arrow</div>
+      ${r.notes ? `<div class="note">${esc(r.notes)}</div>` : ""}
       <div class="muted">${when} &middot; ${Scoring.BOW_NAMES[r.bow]} &middot; ${esc(r.distance)} &middot; ${f.short}
         <button class="link" data-action="delete" data-index="${i}">delete</button></div>
     </li>`;
@@ -272,11 +275,66 @@ function settingsTab() {
       <div class="row" style="margin-bottom:0">
         <button data-action="export" ${history.length ? "" : "disabled"}>Export backup</button>
         <label class="filebtn">Restore backup<input type="file" accept=".json,application/json" hidden></label>
-      </div></div>
+      </div>
+      <button style="margin-top:10px;width:100%" data-action="csv" ${history.length ? "" : "disabled"}>Export spreadsheet (CSV)</button>
+      <div class="hint">The spreadsheet has one row per arrow, so you can analyse your shooting in Excel, Google Sheets, or send it to anyone. It can't be restored into the app. Use the backup for that.</div></div>
+    ${installCard()}
+    <div class="card"><h3>Share</h3>
+      <div class="hint" style="margin:0 0 10px">Send the app to a friend. Each person's scores stay on their own phone.</div>
+      <button data-action="share">Share with a friend</button></div>
     <div class="card"><h3>About</h3>
       <div>Archery Log ${APP_VERSION}</div>
       <div class="hint">If the app looks out of date after an update, close it completely and open it again while you have a signal.</div></div>`;
 }
+
+// iPhones can't show an install button, so on an iPhone that is still in Safari we explain the steps.
+function isIOS() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+function isInstalled() {
+  return navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+}
+function installCard() {
+  if (!isIOS() || isInstalled()) return "";
+  return `<div class="card"><h3>Add to your Home Screen</h3>
+      <div class="hint" style="margin:0">Tap the Share button in Safari (the square with an arrow), then "Add to Home Screen". Do this before you start logging: scores saved in Safari do not carry over to the Home Screen app.</div></div>`;
+}
+function appLink() { return location.origin + location.pathname.replace(/index\.html$/, ""); }
+
+function shareApp() {
+  const url = appLink();
+  const data = { title: "Archery Log", text: "Archery score log. Open it and add it to your Home Screen:", url };
+  if (navigator.share) {
+    navigator.share(data).catch(() => {});   // cancelled share sheets land here; nothing to do
+  } else if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(() => alert("Link copied. Paste it into a message."), () => prompt("Copy this link:", url));
+  } else {
+    prompt("Copy this link:", url);
+  }
+}
+
+function exportFile(text, name, type, title) {
+  const download = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type }));
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+  // On an iPhone the share sheet ("Save to Files") is the reliable way to get a file out of an app.
+  try {
+    const file = new File([text], name, { type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title }).catch((e) => { if (e && e.name !== "AbortError") download(); });
+      return;
+    }
+  } catch (e) { /* fall through to a normal download */ }
+  download();
+}
+
+function exportBackup() { exportFile(JSON.stringify(history, null, 2), "archery-backup.json", "application/json", "Archery Log backup"); }
+function exportCsv() { exportFile(Scoring.toCsv(history), "archery-scores.csv", "text/csv", "Archery Log scores"); }
 
 const COG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
@@ -320,26 +378,31 @@ app.addEventListener("click", (event) => {
   } else if (action === "save") {
     history = Scoring.saveRound(current);
     current.arrows = [];
+    current.notes = "";
     setupOpen = true;
     helpOpen = false;
   } else if (action === "delete") {
     if (confirm("Delete this round?")) history = Scoring.deleteRound(Number(index));
-  } else if (action === "export") {
-    // Download the history as a file so a backup exists outside the browser.
-    const blob = new Blob([JSON.stringify(history, null, 2)], { type: "application/json" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "archery-backup.json";
-    link.click();
-  }
+  } else if (action === "export") exportBackup();
+  else if (action === "csv") exportCsv();
+  else if (action === "share") shareApp();
   Scoring.saveCurrent(current);
   render();
+});
+
+// Typing in the notes box: save as you type, but don't redraw (that would drop the keyboard).
+app.addEventListener("input", (event) => {
+  if (event.target.dataset && event.target.dataset.field === "notes") {
+    current.notes = event.target.value.slice(0, 500);
+    Scoring.saveCurrent(current);
+  }
 });
 
 // Dropdown menus and the backup file picker fire "change" instead of "click".
 app.addEventListener("change", (event) => {
   syncSetup();
   const el = event.target;
+  if (el.dataset.field === "notes") return;   // notes are saved by the "input" listener above
   if (el.type === "file") return importBackup(el.files[0]);
   if (el.id === "chart-group") { chartGroup = el.value; return render(); }
   if (el.id === "chart-period") { chartPeriod = el.value; return render(); }

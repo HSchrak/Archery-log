@@ -217,9 +217,27 @@ const loadCurrent = () => {
   function saveRound(current) {
     const history = loadHistory();
     history.unshift({ shotAt: new Date().toISOString(), bow: current.bow, xValue: current.xValue, distance: current.distance, face: current.face,
-                      arrowsPerEnd: current.arrowsPerEnd, ends: current.ends, arrows: current.arrows.slice() });
+                      arrowsPerEnd: current.arrowsPerEnd, ends: current.ends, arrows: current.arrows.slice(),
+                      notes: String(current.notes || "").trim().slice(0, 500) });
     store(KEY_HISTORY, history);
     return history;
+  }
+  // Spreadsheet export: one row per arrow, oldest round first. Opens in Excel, Google Sheets or Numbers.
+  function toCsv(rounds) {
+    const cell = (v) => {
+      let t = String(v == null ? "" : v);
+      if (/^[=+\-@]/.test(t)) t = "'" + t;          // stops a spreadsheet treating text as a formula
+      return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    const rows = [["round", "date", "bow", "distance", "target", "x_counts_as", "end", "arrow_in_end", "arrow", "points", "round_notes"]];
+    rounds.slice().reverse().forEach((r, i) => {
+      const per = r.arrowsPerEnd || 3;
+      r.arrows.forEach((a, n) => {
+        rows.push([i + 1, r.shotAt, BOW_NAMES[r.bow], r.distance, face(r.face).name, r.xValue,
+                   Math.floor(n / per) + 1, (n % per) + 1, a, valueOf(r.face, a, r.xValue), r.notes || ""]);
+      });
+    });
+    return "\ufeff" + rows.map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
   }
   function deleteRound(index) {
     const history = loadHistory();
@@ -240,7 +258,7 @@ const loadCurrent = () => {
   return { FACES, DISTANCES, BOW_NAMES, face, facesFor, valueOf, total, maxPoints, endsOf, groups, roundsInGroup, summary,
            monthKey, monthKeys, inPeriod, monthlyStats,
            perEndAverages, breakdown, loadHistory, loadCurrent, saveCurrent, saveRound,
-           deleteRound, isValidBackup, replaceHistory, helpSeen, markHelpSeen };
+           deleteRound, toCsv, isValidBackup, replaceHistory, helpSeen, markHelpSeen };
 })();
 
 if (typeof module !== "undefined") module.exports = Scoring; // lets Node test it
