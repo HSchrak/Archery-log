@@ -97,3 +97,21 @@ svg .val { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-l
 .notes textarea { display:block; width:100%; margin-top:4px; font:inherit; font-size:16px; color:var(--fg); background:var(--card);
   border:1px solid var(--line); border-radius:10px; padding:10px; resize:vertical; }
 .history .note { margin:2px 0; font-size:14px; white-space:pre-wrap; }
+
+.history details.ends { margin:6px 0; }
+.history details.ends summary { display:inline-block; padding:6px 12px; min-height:36px; font-size:14px; font-weight:500; }
+.history .endtable { margin-top:8px; }
+.history .endtable th { font-size:12px; font-weight:500; color:var(--muted); text-align:left; padding:4px; }
+.history .endtable th:nth-child(n+3) { text-align:right; }
+.history .endtable td { font-size:15px; }
+.history .endtable .arrows { word-spacing:2px; }
+
+.chips { display:flex; flex-wrap:wrap; gap:4px; }
+.arrowbtn { min-height:40px; min-width:36px; padding:0 6px; font-weight:600; font-size:16px; border-radius:8px; }
+.arrowbtn.sel { background:var(--accent); border-color:var(--accent); color:#fff; }
+.editbar { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; padding:10px 12px;
+  background:var(--card); border:2px solid var(--accent); border-radius:10px; font-size:15px; }
+.editbar button { flex:none; min-height:40px; padding:6px 12px; }
+.chips { gap:3px; }
+.arrowbtn { min-width:30px; padding:0 4px; }
+tbody td:first-child, table td:first-child { white-space:nowrap; }

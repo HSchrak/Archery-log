@@ -1,12 +1,14 @@
 // Screen code. Every tap changes the data, then render() redraws the page.
 let current = Scoring.loadCurrent(); // the round in progress - survives closing the app
 let history = Scoring.loadHistory(); // saved rounds, newest first
-const APP_VERSION = "v6.3";            // shown in Settings, so you can tell which version is on your phone
+const APP_VERSION = "v6.5";            // shown in Settings, so you can tell which version is on your phone
 let tab = "log";                     // which screen is showing: log, progress, history or settings
 let lastTab = "log";                 // where the cog takes you back to
 let chartGroup = null;               // which distance + face the Progress tab is showing
 let chartPeriod = "all";             // time period filter on the Progress tab
 let setupOpen = current.arrows.length === 0; // is the "round setup" panel expanded?
+let editIndex = null;                // which arrow of the round in progress is being corrected (null = none)
+let pendingScroll = null;            // after a redraw, scroll this into view (so a tapped arrow and the keypad stay together)
 let helpOpen = !Scoring.helpSeen() && history.length === 0 && current.arrows.length === 0; // the "How this works" box
 
 const app = document.getElementById("app");
@@ -85,6 +87,7 @@ function logTab() {
   const per = current.arrowsPerEnd;
   const full = per * current.ends;
   const arrows = current.arrows;
+  if (editIndex !== null && editIndex >= arrows.length) editIndex = null; // the arrow it pointed at is gone
   const done = arrows.length >= full;
   const xv = current.xValue; // 10, or 11 if X counts as 11
   const score = (list) => Scoring.total(list, face.id, xv);
@@ -93,7 +96,7 @@ function logTab() {
 
   // One button per scoring value on this face. Disabled once the round is full.
   const keypad = face.scale.map(([label]) =>
-    `<button class="key" data-action="add" data-value="${label}" ${done ? "disabled" : ""}>${label}</button>`).join("");
+    `<button class="key" data-action="add" data-value="${label}" ${done && editIndex === null ? "disabled" : ""}>${label}</button>`).join("");
   const legend = ("X" in face.pts ? `X = the tiny centre ring (counts ${Scoring.valueOf(face.id, "X", xv)}, and is also tallied separately) · ` : "") + "M = miss (0 points)";
 
   // One row per end: arrows, end total, running total.
@@ -101,8 +104,16 @@ function logTab() {
   const endRows = Scoring.endsOf(arrows, per).map((end, i) => {
     const sub = score(end);
     running += sub;
-    return `<tr><td>End ${i + 1}</td><td class="arrows">${end.join("  ")}</td><td>${sub}</td><td>${running}</td></tr>`;
+    const chips = end.map((a, j) => {
+      const n = i * per + j;
+      return `<button class="arrowbtn${n === editIndex ? " sel" : ""}" data-action="edit" data-index="${n}"
+        aria-label="End ${i + 1}, arrow ${j + 1}: ${a}. Tap to change it">${a}</button>`;
+    }).join("");
+    return `<tr><td>End ${i + 1}</td><td><div class="chips">${chips}</div></td><td>${sub}</td><td>${running}</td></tr>`;
   }).join("");
+  const editBar = editIndex === null ? "" : `<div class="editbar">
+      <span>Fixing <strong>End ${Math.floor(editIndex / per) + 1}, arrow ${(editIndex % per) + 1}</strong> (now ${arrows[editIndex]}). Tap the right score.</span>
+      <button data-action="canceledit">Cancel</button></div>`;
 
   // A short how-to. It hides when you tap "Got it", start shooting, or save a round.
   const firstRun = helpOpen
@@ -135,6 +146,7 @@ function logTab() {
     </details>
     <div class="score">${score(arrows)}<span class="x">${arrows.filter((a) => a === "X").length}X</span></div>
     <div class="muted">Arrow ${arrows.length} of ${full} · best possible ${full * Scoring.maxPoints(face.id, xv)}</div>
+    ${editBar}
     <div class="keypad">${keypad}</div>
     ${current.guide ? `<div class="hint">${legend}</div>` : ""}
     <div class="row">
@@ -144,7 +156,8 @@ function logTab() {
     ${arrows.length ? `<label class="notes">Notes (optional)
       <textarea data-field="notes" rows="2" maxlength="500" placeholder="Sleep, shoulder, new arrows, target panic...">${esc(current.notes || "")}</textarea></label>` : ""}
     ${done ? `<button class="save" data-action="save">Save round</button>` : ""}
-    <table>${endRows}</table>`;
+    <table>${endRows}</table>
+    ${arrows.length && editIndex === null ? `<div class="hint">Made a mistake? Tap any arrow in the table above to fix it.</div>` : ""}`;
 }
 
 function progressTab() {
@@ -233,6 +246,17 @@ function progressTab() {
       <div class="hint">A month with only one or two rounds is less reliable to compare.</div></div>`;
 }
 
+// End-by-end table for one saved round: the arrows in each end, the end's score, and the running total.
+function endTable(r) {
+  let running = 0;
+  const rows = Scoring.endsOf(r.arrows, r.arrowsPerEnd).map((end, i) => {
+    const sub = Scoring.total(end, r.face, r.xValue);
+    running += sub;
+    return `<tr><td>End ${i + 1}</td><td class="arrows">${end.join("  ")}</td><td>${sub}</td><td>${running}</td></tr>`;
+  }).join("");
+  return `<table class="endtable"><thead><tr><th>End</th><th>Arrows</th><th>Score</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 function historyTab() {
   const rounds = history.map((r, i) => {
     const f = Scoring.face(r.face);
@@ -242,6 +266,7 @@ function historyTab() {
       <div><strong>${t}</strong>/${r.arrows.length * Scoring.maxPoints(r.face, r.xValue)} &middot; ${r.arrows.filter((a) => a === "X").length}X
         &middot; ${(t / r.arrows.length).toFixed(2)}/arrow</div>
       ${r.notes ? `<div class="note">${esc(r.notes)}</div>` : ""}
+      <details class="ends"><summary>Ends</summary>${endTable(r)}</details>
       <div class="muted">${when} &middot; ${Scoring.BOW_NAMES[r.bow]} &middot; ${esc(r.distance)} &middot; ${f.short}
         <button class="link" data-action="delete" data-index="${i}">delete</button></div>
     </li>`;
@@ -365,19 +390,29 @@ app.addEventListener("click", (event) => {
   const { action, value, index } = btn.dataset;
   const full = current.arrowsPerEnd * current.ends;
 
-  if (action === "tab") { tab = value; lastTab = value; }
+  if (action === "tab") { tab = value; lastTab = value; editIndex = null; }
   else if (action === "settings") tab = tab === "settings" ? lastTab : "settings";
   else if (action === "hidehelp") { helpOpen = false; Scoring.markHelpSeen(); }
   else if (action === "showhelp") { helpOpen = true; tab = "log"; lastTab = "log"; }
-  else if (action === "add" && current.arrows.length < full) {
+  else if (action === "edit") {
+    const n = Number(index);
+    editIndex = editIndex === n ? null : n;      // tap the same arrow again to cancel
+    if (editIndex !== null) pendingScroll = ".keypad";
+  } else if (action === "canceledit") { pendingScroll = `.arrowbtn[data-index="${editIndex}"]`; editIndex = null; }
+  else if (action === "add" && editIndex !== null) {
+    current.arrows[editIndex] = value;           // replace the arrow being fixed instead of adding a new one
+    pendingScroll = `.arrowbtn[data-index="${editIndex}"]`;
+    editIndex = null;
+  } else if (action === "add" && current.arrows.length < full) {
     current.arrows.push(value);
     if (current.arrows.length === 1) { setupOpen = false; helpOpen = false; } // tuck the setup and help away once you start shooting
-  } else if (action === "undo") current.arrows.pop();
+  } else if (action === "undo") { current.arrows.pop(); editIndex = null; }
   else if (action === "clear") {
-    if (confirm("Clear this round?")) { current.arrows = []; setupOpen = true; }
+    if (confirm("Clear this round?")) { current.arrows = []; setupOpen = true; editIndex = null; }
   } else if (action === "save") {
     history = Scoring.saveRound(current);
     current.arrows = [];
+    editIndex = null;
     current.notes = "";
     setupOpen = true;
     helpOpen = false;
@@ -388,6 +423,11 @@ app.addEventListener("click", (event) => {
   else if (action === "share") shareApp();
   Scoring.saveCurrent(current);
   render();
+  if (pendingScroll) {
+    const el = document.querySelector(pendingScroll);
+    pendingScroll = null;
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
 });
 
 // Typing in the notes box: save as you type, but don't redraw (that would drop the keyboard).
