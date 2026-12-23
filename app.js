@@ -1,12 +1,15 @@
 // Screen code. Every tap changes the data, then render() redraws the page.
 let current = Scoring.loadCurrent(); // the round in progress - survives closing the app
 let history = Scoring.loadHistory(); // saved rounds, newest first
-const APP_VERSION = "v6.5";            // shown in Settings, so you can tell which version is on your phone
+const APP_VERSION = "v6.6";            // shown in Settings, so you can tell which version is on your phone
 let tab = "log";                     // which screen is showing: log, progress, history or settings
 let lastTab = "log";                 // where the cog takes you back to
 let chartGroup = null;               // which distance + face the Progress tab is showing
 let chartPeriod = "all";             // time period filter on the Progress tab
 let setupOpen = current.arrows.length === 0; // is the "round setup" panel expanded?
+let menuOpen = false;                // the three-dot menu on the History tab
+let selectMode = false;              // History: picking rounds to delete
+let selected = new Set();            // which rounds (by position in History) are ticked
 let editIndex = null;                // which arrow of the round in progress is being corrected (null = none)
 let pendingScroll = null;            // after a redraw, scroll this into view (so a tapped arrow and the keypad stay together)
 let helpOpen = !Scoring.helpSeen() && history.length === 0 && current.arrows.length === 0; // the "How this works" box
@@ -257,21 +260,44 @@ function endTable(r) {
   return `<table class="endtable"><thead><tr><th>End</th><th>Arrows</th><th>Score</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+const KEBAB = `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>`;
+const TICK = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+
 function historyTab() {
+  for (const i of [...selected]) if (i >= history.length) selected.delete(i); // a round that no longer exists can't be ticked
   const rounds = history.map((r, i) => {
     const f = Scoring.face(r.face);
     const t = Scoring.total(r.arrows, r.face, r.xValue);
     const when = new Date(r.shotAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    return `<li>
+    const on = selected.has(i);
+    const box = selectMode
+      ? `<button class="check${on ? " on" : ""}" role="checkbox" aria-checked="${on}" data-action="toggle" data-index="${i}"
+           aria-label="Select the round from ${when}">${on ? TICK : ""}</button>` : "";
+    return `<li class="${selectMode ? "picking" : ""}${on ? " picked" : ""}">${box}<div class="roundbody">
       <div><strong>${t}</strong>/${r.arrows.length * Scoring.maxPoints(r.face, r.xValue)} &middot; ${r.arrows.filter((a) => a === "X").length}X
         &middot; ${(t / r.arrows.length).toFixed(2)}/arrow</div>
       ${r.notes ? `<div class="note">${esc(r.notes)}</div>` : ""}
-      <details class="ends"><summary>Ends</summary>${endTable(r)}</details>
-      <div class="muted">${when} &middot; ${Scoring.BOW_NAMES[r.bow]} &middot; ${esc(r.distance)} &middot; ${f.short}
-        <button class="link" data-action="delete" data-index="${i}">delete</button></div>
-    </li>`;
+      ${selectMode ? "" : `<details class="ends"><summary>Ends</summary>${endTable(r)}</details>`}
+      <div class="muted">${when} &middot; ${Scoring.BOW_NAMES[r.bow]} &middot; ${esc(r.distance)} &middot; ${f.short}</div>
+    </div></li>`;
   }).join("");
+
+  const n = selected.size;
+  const head = selectMode
+    ? `<div class="selbar">
+         <div class="muted">${n ? `${n} selected` : "Tick the rounds to delete"}</div>
+         <div class="row">
+           <button data-action="selectall">${n === history.length ? "Clear all" : "Select all"}</button>
+           <button class="danger" data-action="deleteselected" ${n ? "" : "disabled"}>Delete${n ? ` (${n})` : ""}</button>
+           <button data-action="cancelselect">Cancel</button>
+         </div></div>`
+    : `<div class="histhead"><span class="muted">${history.length} round${history.length === 1 ? "" : "s"}</span>
+         <div class="menuwrap">
+           <button class="kebab" data-action="menu" aria-label="More options" aria-haspopup="menu" aria-expanded="${menuOpen}">${KEBAB}</button>
+           ${menuOpen ? `<div class="menu" role="menu"><button role="menuitem" data-action="startselect" ${history.length ? "" : "disabled"}>Delete rounds&hellip;</button></div>` : ""}
+         </div></div>`;
   return `
+    ${head}
     <ul class="history">${rounds || `<li class="muted">No saved rounds yet.</li>`}</ul>
     <div class="hint">Backup and restore are in Settings (the cog at the top right).</div>`;
 }
@@ -385,13 +411,28 @@ function syncSetup() {
 // One click listener for the whole page; data-action says which button was tapped.
 app.addEventListener("click", (event) => {
   syncSetup();
+  const wasMenuOpen = menuOpen;
+  if (!event.target.closest(".menuwrap")) menuOpen = false;   // tapping anywhere else closes the three-dot menu
   const btn = event.target.closest("button");
-  if (!btn || btn.disabled) return;
+  if (!btn || btn.disabled) { if (wasMenuOpen && !menuOpen) render(); return; }
   const { action, value, index } = btn.dataset;
   const full = current.arrowsPerEnd * current.ends;
 
-  if (action === "tab") { tab = value; lastTab = value; editIndex = null; }
-  else if (action === "settings") tab = tab === "settings" ? lastTab : "settings";
+  if (action === "tab") { tab = value; lastTab = value; editIndex = null; selectMode = false; selected.clear(); }
+  else if (action === "settings") { tab = tab === "settings" ? lastTab : "settings"; selectMode = false; selected.clear(); }
+  else if (action === "menu") menuOpen = !wasMenuOpen;
+  else if (action === "startselect") { selectMode = true; selected.clear(); menuOpen = false; }
+  else if (action === "cancelselect") { selectMode = false; selected.clear(); }
+  else if (action === "toggle") { const n = Number(index); if (selected.has(n)) selected.delete(n); else selected.add(n); }
+  else if (action === "selectall") {
+    if (selected.size === history.length) selected.clear(); else history.forEach((_, i) => selected.add(i));
+  } else if (action === "deleteselected") {
+    const n = selected.size;
+    if (n && confirm(`Delete ${n} round${n === 1 ? "" : "s"}? This can't be undone.`)) {
+      history = Scoring.deleteRounds([...selected]);
+      selectMode = false; selected.clear();
+    }
+  }
   else if (action === "hidehelp") { helpOpen = false; Scoring.markHelpSeen(); }
   else if (action === "showhelp") { helpOpen = true; tab = "log"; lastTab = "log"; }
   else if (action === "edit") {
@@ -416,8 +457,6 @@ app.addEventListener("click", (event) => {
     current.notes = "";
     setupOpen = true;
     helpOpen = false;
-  } else if (action === "delete") {
-    if (confirm("Delete this round?")) history = Scoring.deleteRound(Number(index));
   } else if (action === "export") exportBackup();
   else if (action === "csv") exportCsv();
   else if (action === "share") shareApp();

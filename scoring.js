@@ -239,6 +239,13 @@ const loadCurrent = () => {
     });
     return "\ufeff" + rows.map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
   }
+  // Delete several saved rounds at once (indexes into the history list).
+  function deleteRounds(indexes) {
+    const drop = new Set(indexes);
+    const history = loadHistory().filter((_, i) => !drop.has(i));
+    store(KEY_HISTORY, history);
+    return history;
+  }
   function deleteRound(index) {
     const history = loadHistory();
     history.splice(index, 1);
@@ -258,7 +265,7 @@ const loadCurrent = () => {
   return { FACES, DISTANCES, BOW_NAMES, face, facesFor, valueOf, total, maxPoints, endsOf, groups, roundsInGroup, summary,
            monthKey, monthKeys, inPeriod, monthlyStats,
            perEndAverages, breakdown, loadHistory, loadCurrent, saveCurrent, saveRound,
-           deleteRound, toCsv, isValidBackup, replaceHistory, helpSeen, markHelpSeen };
+           deleteRound, deleteRounds, toCsv, isValidBackup, replaceHistory, helpSeen, markHelpSeen };
 })();
 
 if (typeof module !== "undefined") module.exports = Scoring; // lets Node test it
